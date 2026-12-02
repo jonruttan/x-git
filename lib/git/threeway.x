@@ -629,4 +629,6 @@
       (List map (fn (_ path) (pair path (merge-entries path (%find path base) (%find path ours) (%find path theirs) name1 name2))) paths))
     (List append plain-units rename-units)))
 
-(provide git/threeway git-merge-base-files git-merge-text git-merge-trees git-tree-flat)
+(def git-merge-bases %merge-bases)
+
+(provide git/threeway git-merge-bases git-merge-base-files git-merge-text git-merge-trees git-tree-flat)

@@ -977,17 +977,28 @@
       (Str8 append (%stat-text (List map (fn (_ r) (first (rest r))) rows))
         (Str8 join "" (List map (fn (_ r) (first (rest (rest r)))) rows))))))
 
-; One tree's changes against another, renames found.  A tree of () is the
-; empty tree, a root commit's parent.
+; Whether a file's path is one paths name: the path, a directory over
+; it, or "."; any path when there are none.
+(def git-in-paths?
+  (fn (_ paths path)
+    (or (null? paths)
+        (List any? (fn (_ p) (or (str=? p ".") (str=? p path) (Str8 starts? (Str8 append p "/") path))) paths))))
+
+; One tree's changes against another, of the files paths name (all, for
+; none), renames found among them.  A tree of () is the empty tree, a
+; root commit's parent.
 (def %tree-changes
-  (fn (_ gitdir old-tree new-tree)
-    (%renamed "" gitdir (%changed "" gitdir (%tree-side gitdir old-tree) (%tree-side gitdir new-tree) #f) #f)))
+  (fn (_ gitdir old-tree new-tree paths)
+    (%renamed "" gitdir
+      (List filter (fn (_ c) (git-in-paths? paths (first c)))
+        (%changed "" gitdir (%tree-side gitdir old-tree) (%tree-side gitdir new-tree) #f))
+      #f)))
 
 ; One tree against another as show prints a commit's change: the patch,
 ; or with stat? the --stat rows and summary; "" when they are the same.
 (def git-tree-patch
-  (fn (_ gitdir old-tree new-tree stat?)
-    (def changes (%tree-changes gitdir old-tree new-tree))
+  (fn (_ gitdir old-tree new-tree stat? paths)
+    (def changes (%tree-changes gitdir old-tree new-tree paths))
     (match
       ((null? changes) "")
       (stat? (%stat-text changes))
@@ -1095,26 +1106,27 @@
           (let ((l (if (str=? l "") "HEAD" l)) (r (if (str=? r "") "HEAD" r)))
             (if (or (null? (git-rev-parse gitdir l)) (null? (git-rev-parse gitdir r))) () (list l r))))))))
 
-; The operands split as git splits them: (#t REVS PATHS), or (#f REFUSAL).
-; Before a "--" each must be a revision, after it each is a path.
-; Without one, revisions run to the first operand that is none, which
-; and every one after must be in the working tree; a revision that is
-; also a file there is ambiguous.
-(def %diff-operands
-  (fn (_ wd gitdir operands dashed)
+; The operands split as git splits them: (#t REVS PATHS), or (#f REFUSAL),
+; REVS the operands rev? takes for revisions, as given.  Before a "--"
+; each must be a revision, after it each is a path.  Without one,
+; revisions run to the first operand that is none, which and every one
+; after must be in the working tree; a revision that is also a file
+; there is ambiguous.
+(def git-split-operands
+  (fn (_ wd rev? operands dashed)
     (def here? (fn (_ p) (git-work-exists? (Str8 append wd "/" p))))
     (if (not (eq? dashed #f))
       (let ((before (List take (int- (List length operands) (List length dashed)) operands)))
-        (let ((bad (List find (fn (_ a) (null? (%revs-of gitdir a))) before)))
-          (if (null? bad) (list #t (List flat-map (fn (_ a) (%revs-of gitdir a)) before) dashed)
+        (let ((bad (List find (fn (_ a) (not (rev? a))) before)))
+          (if (null? bad) (list #t before dashed)
             (list #f (git-fatal (Str8 append "bad revision '" bad "'"))))))
       (let go ((as operands) (revs ()))
         (match
           ((null? as) (list #t (List reverse revs) ()))
-          ((not (null? (%revs-of gitdir (first as))))
+          ((rev? (first as))
             (if (here? (first as))
               (list #f (%ambiguous (Str8 append "ambiguous argument '" (first as) "': both revision and filename")))
-              (go (rest as) (List append (List reverse (%revs-of gitdir (first as))) revs))))
+              (go (rest as) (pair (first as) revs))))
           ((not (here? (first as)))
             (list #f (%ambiguous (Str8 append "ambiguous argument '" (first as) "': unknown revision or path not in the working tree."))))
           (#t
@@ -1132,7 +1144,7 @@
     ; what follows a "--", all of it paths; #f when there is none
     (def dashed
       (let seek ((os ops)) (match ((null? os) #f) ((str=? (first os) "--") (rest os)) (#t (seek (rest os))))))
-    (def split (if (null? gitdir) () (%diff-operands wd gitdir operands dashed)))
+    (def split (if (null? gitdir) () (git-split-operands wd (fn (_ a) (not (null? (%revs-of gitdir a)))) operands dashed)))
     (match
       ((Opts help? git-diff-options ops) (list (lit out) (Opts usage git-diff-options) 0))
       ((not (null? (Opts unknown o))) (git-unknown-option (Opts unknown o) (Opts usage git-diff-options)))
@@ -1141,7 +1153,7 @@
       ((and (Opts on? o "--name-only") (Opts on? o "--name-status"))
         (git-fatal "options '--name-only', '--name-status', '--check', and '-s' cannot be used together"))
       (#t
-        (let ((revs (first (rest split))) (paths (first (rest (rest split)))))
+        (let ((revs (List flat-map (fn (_ a) (%revs-of gitdir a)) (first (rest split)))) (paths (first (rest (rest split)))))
           (let ((bad (List find (fn (_ r) (null? (git-tree-of gitdir r))) revs)))
             (if (not (null? bad)) (git-fatal (Str8 append "bad revision '" bad "'"))
               (let ((sides
@@ -1158,8 +1170,7 @@
                         (#t (list (%index-side gitdir) (%work-side wd gitdir) #t)))))
                 (let ((changes
                         (List filter
-                          (fn (_ c) (or (null? paths)
-                                        (List any? (fn (_ p) (or (str=? p ".") (str=? p (first c)) (Str8 starts? (Str8 append p "/") (first c)))) paths)))
+                          (fn (_ c) (git-in-paths? paths (first c)))
                           (%changed wd gitdir (first sides) (first (rest sides)) (first (rest (rest sides)))))))
                   (let ((changes (%renamed wd gitdir changes (first (rest (rest sides))))))
                     (list (lit out) (%diff-forms gitdir o changes (first (rest (rest sides)))) 0)))))))))))
@@ -1168,7 +1179,7 @@
 ; --numstat, --stat, --name-only or --name-status -- as diff draws them;
 ; "" when the trees are the same.
 (def git-tree-forms
-  (fn (_ gitdir old-tree new-tree flags)
-    (%diff-forms gitdir (Opts parse git-diff-options flags) (%tree-changes gitdir old-tree new-tree) #f)))
+  (fn (_ gitdir old-tree new-tree flags paths)
+    (%diff-forms gitdir (Opts parse git-diff-options flags) (%tree-changes gitdir old-tree new-tree paths) #f)))
 
-(provide git/diff git-diff git-diff-options git-edit-script git-hunks git-commit-summary git-tree-diffstat git-tree-patch git-tree-forms)
+(provide git/diff git-diff git-diff-options git-split-operands git-in-paths? git-edit-script git-hunks git-commit-summary git-tree-diffstat git-tree-patch git-tree-forms)

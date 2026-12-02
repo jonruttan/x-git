@@ -116,3 +116,100 @@ in oneline's forms.
 ```
 ---
     (#t #t #t #t #t #t #t #t #t #t #t #t #t #t)
+
+## paths and revision ranges
+
+A path keeps only the commits that change it, by git's default history
+simplification: a commit the same at the paths as a parent is left out,
+and the walk follows that parent alone.  Operands before `--` are
+revisions; without it, each is a revision or a file, never both.
+
+### paths, through a merge
+
+```git
+(def %lp-d (let ((t (File temp "/tmp/x-git-lp-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@b.c && git init -q -b main ."
+    " && n=0 && c() { n=$((n+1)); GIT_COMMITTER_DATE=\"@$((1767225600+n)) +0000\" GIT_AUTHOR_DATE=\"@$((1767225600+n)) +0000\" git commit -q \"$@\"; }"
+    " && mkdir d && echo a >a && echo f >d/f && git add . && c -m one && echo a2 >>a && c -am two"
+    " && git branch side && echo b >b && git add b && c -m three"
+    " && git checkout -q side && echo f2 >>d/f && c -am side-f && echo s >s && git add s && c -m side-s"
+    " && git checkout -q main && n=$((n+1)) && GIT_COMMITTER_DATE=\"@$((1767225600+n)) +0000\" GIT_AUTHOR_DATE=\"@$((1767225600+n)) +0000\" git merge -q --no-ff side"
+    " && echo a3 >>a && c -am four && chmod +x b && c -am mode && git branch s side")
+  %lp-d))
+(def %lp-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %lp-d (pair "log" ops)))) (g (apply git-oracle-in (pair %lp-d (pair "log" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%lp-same? "--oneline" "--" "a") (%lp-same? "--oneline" "--" "d") (%lp-same? "--oneline" "--" "d/f") (%lp-same? "--oneline" "--" "s")
+             (%lp-same? "--oneline" "--" "b") (%lp-same? "--oneline" "--" "a" "b") (%lp-same? "--oneline" "--" ".") (%lp-same? "--oneline" "--" "d/")))
+```
+---
+    (#t #t #t #t #t #t #t #t)
+
+### revisions with paths, and ranges
+
+```git
+(def %lp-d (let ((t (File temp "/tmp/x-git-lp-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@b.c && git init -q -b main ."
+    " && n=0 && c() { n=$((n+1)); GIT_COMMITTER_DATE=\"@$((1767225600+n)) +0000\" GIT_AUTHOR_DATE=\"@$((1767225600+n)) +0000\" git commit -q \"$@\"; }"
+    " && echo a >a && git add . && c -m one && echo a2 >>a && c -am two"
+    " && git branch side && echo b >b && git add b && c -m three"
+    " && git checkout -q side && echo s >s && git add s && c -m side-s"
+    " && git checkout -q main && echo a3 >>a && c -am four")
+  %lp-d))
+(def %lp-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %lp-d (pair "log" ops)))) (g (apply git-oracle-in (pair %lp-d (pair "log" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%lp-same? "--oneline" "a") (%lp-same? "--oneline" "HEAD~2" "--" "a") (%lp-same? "--oneline" "side..main") (%lp-same? "--oneline" "main..side")
+             (%lp-same? "--oneline" "^side" "main") (%lp-same? "--oneline" "side..") (%lp-same? "--oneline" "-2" "--" "a")))
+```
+---
+    (#t #t #t #t #t #t #t)
+
+### operands refused, as git refuses them
+
+```git
+(def %lp-d (let ((t (File temp "/tmp/x-git-lp-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@b.c && git init -q -b main ."
+    " && echo a >a && echo s >s && git add . && git commit -q -m one && git branch s")
+  %lp-d))
+(def %lp-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %lp-d (pair "log" ops)))) (g (apply git-oracle-in (pair %lp-d (pair "log" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%lp-same? "--oneline" "s") (%lp-same? "--oneline" "nope") (%lp-same? "--oneline" "main" "nope") (%lp-same? "--oneline" "a" "nope")
+             (%lp-same? "--oneline" "nope" "--" "a") (%lp-same? "--oneline" "--" "nope") (%lp-same? "--oneline" "--" "s" "nope")))
+```
+---
+    (#t #t #t #t #t #t #t)
+
+### a patch, a stat and names at paths
+
+```git
+(def %lp-d (let ((t (File temp "/tmp/x-git-lp-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@b.c && git init -q -b main ."
+    " && n=0 && c() { n=$((n+1)); GIT_COMMITTER_DATE=\"@$((1767225600+n)) +0000\" GIT_AUTHOR_DATE=\"@$((1767225600+n)) +0000\" git commit -q \"$@\"; }"
+    " && mkdir d && echo a >a && echo f >d/f && git add . && c -m one && echo a2 >>a && echo f2 >>d/f && c -am two && echo a3 >>a && c -am three")
+  %lp-d))
+(def %lp-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %lp-d (pair "log" ops)))) (g (apply git-oracle-in (pair %lp-d (pair "log" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%lp-same? "-p" "--" "a") (%lp-same? "--stat" "--" "d" "a") (%lp-same? "--oneline" "--name-status" "--" "d") (%lp-same? "-p" "--oneline" "--" "d/f")))
+```
+---
+    (#t #t #t #t)
+
+### A...B, both sides of a merge at a path, and a branch with no commits
+
+```git
+(def %lp-d (let ((t (File temp "/tmp/x-git-lp-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(def %lp-e (let ((t (File temp "/tmp/x-git-lp-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@b.c && git init -q -b main ."
+    " && n=0 && c() { n=$((n+1)); GIT_COMMITTER_DATE=\"@$((1767225600+n)) +0000\" GIT_AUTHOR_DATE=\"@$((1767225600+n)) +0000\" git commit -q \"$@\"; }"
+    " && printf '1\\n2\\n3\\n4\\n5\\n' >f && echo g >g && git add . && c -m one && git branch x"
+    " && sed 's/1/one/' f >f.t && mv f.t f && c -am main-f && echo g2 >>g && c -am main-g"
+    " && git checkout -q x && sed 's/5/five/' f >f.t && mv f.t f && c -am x-f"
+    " && git checkout -q main && n=$((n+1)) && GIT_COMMITTER_DATE=\"@$((1767225600+n)) +0000\" GIT_AUTHOR_DATE=\"@$((1767225600+n)) +0000\" git merge -q --no-ff x")
+  %lp-d))
+(Proc run! (list "/bin/sh" "-c" "cd \"$0\" && git init -q -b main ." %lp-e))
+(def %lp-same? (fn (_ d . ops) (let ((x (apply git-text-in (pair d (pair "log" ops)))) (g (apply git-oracle-in (pair d (pair "log" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%lp-same? %lp-d "--oneline" "--" "f") (%lp-same? %lp-d "--oneline" "main...x") (%lp-same? %lp-d "--oneline" "...x")
+             (%lp-same? %lp-d "--oneline" "main...x" "--" "f") (%lp-same? %lp-e) (%lp-same? %lp-e "--" "a")))
+```
+---
+    (#t #t #t #t #t #t)
