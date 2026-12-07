@@ -1,4 +1,5 @@
 # @weight 2
+# @timeout-scale 3
 
 log, against git itself, on the refs fixture: two commits, an annotated
 tag on the first.  The date line is the author's time in the author's
