@@ -78,10 +78,16 @@ The detail of each command:
 - `ls-tree [-r] [-t] [-l] [--name-only] <tree-ish> [<path>...]`
 - `log [-s] [-p] [--stat] [--numstat] [--raw] [--name-only | --name-status]
   [--oneline | --pretty=<format> | --format=<format>] [-<number> |
-  -n <number>] [<revision>]`, newest committer time first, in show's
-  forms, a user's format ending each commit (`--format`, `tformat:`) or
-  set between them (`format:`); with `-p` or another form each commit's
-  change as show draws it, a merge's not drawn
+  -n <number>] [<revision>...] [[--] <path>...]`, newest committer time
+  first, in show's forms, a user's format ending each commit
+  (`--format`, `tformat:`) or set between them (`format:`); with `-p` or
+  another form each commit's change as show draws it, a merge's not
+  drawn.  Revisions as `X`, `^X`, `A..B` and `A...B`; paths keep the
+  commits that change them, by git's default history simplification
+  (a commit the same at the paths as a parent left out, the walk
+  following that parent alone), the forms drawn at the paths.  Without
+  `--`, an operand that is both a revision and a file is refused, as
+  git refuses it
 - `show [-s] [-p] [--stat] [--numstat] [--raw] [--name-only | --name-status]
   [--oneline | --pretty=<format> | --format=<format>] [<object>...]`: a
   commit with its patch, or the forms asked for, against its first

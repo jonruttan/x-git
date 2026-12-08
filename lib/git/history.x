@@ -19,10 +19,11 @@
 (import x/sys/file File)
 (import git/objects git-object-read git-tree-entries git-object-text git-mode-type)
 (import git/commands git-fatal git-no-repo git-unknown-option)
-(import git/refs git-tree-of git-commit-of git-headers git-rev-parse git-rev-path-missing git-rev-trouble git-log-ref
+(import git/refs git-tree-of git-commit-of git-headers git-rev-parse git-rev-path-missing git-rev-trouble git-log-ref git-rev-warnings!
   git-previous-branch)
 (import git/reflog git-reflog-entries)
-(import git/diff git-tree-patch git-tree-forms)
+(import git/diff git-tree-patch git-tree-forms git-split-operands)
+(import git/threeway git-merge-bases)
 (import git/quote git-quote-path)
 
 (import x/core/doors int+ int-)
@@ -121,7 +122,7 @@
 ; --- log ---
 
 (def git-log-options
-  (Opts declare "git log" "[-s] [-p] [--stat] [--numstat] [--raw] [--name-only | --name-status] [--oneline | --format=<format>] [-<number> | -n <number>] [<revision>]" ()
+  (Opts declare "git log" "[-s] [-p] [--stat] [--numstat] [--raw] [--name-only | --name-status] [--oneline | --format=<format>] [-<number> | -n <number>] [<revision>...] [[--] <path>...]" ()
     (list
       (Opts flag "--oneline" "One line a commit: the abbreviated name and the subject")
       (Opts arg "--format" "<format>" "A commit as the format says")
@@ -245,11 +246,62 @@
     (def e (List find (fn (_ kv) (str=? (first kv) "committer")) (git-headers gitdir sha)))
     (if (null? e) 0 (first (rest (%ident (rest e)))))))
 
+; The branch HEAD names, () when HEAD is detached.
+(def %head-branch
+  (fn (_ gitdir)
+    (let ((h (Str8 trim (File read-all (Str8 append gitdir "/HEAD")))))
+      (if (Str8 starts? "ref: refs/heads/" h) (Str8 sub 16 (int- (Str8 length h) 16) h) ()))))
+
+; A revision operand of log as the commits it starts from and those it
+; excludes: (STARTS ENDS), shas; ^X excludes X, A..B is ^A B, A...B both
+; but their merge bases, an end
+; left empty HEAD.  () when it names no commit.
+(def %log-rev
+  (fn (_ gitdir a)
+    (def commit (fn (_ r) (git-commit-of gitdir (if (str=? r "") "HEAD" r))))
+    (def i (Str8 index-of ".." a))
+    (match
+      ((and (Str8 starts? "^" a) (< 1 (Str8 length a)))
+        (let ((c (commit (Str8 sub 1 (int- (Str8 length a) 1) a)))) (if (null? c) () (list () (list c)))))
+      ; A...B: what either reaches and their merge bases do not
+      ((Str8 includes? "..." a)
+        (let ((j (Str8 index-of "..." a)))
+          (let ((l (commit (Str8 sub 0 j a))) (r (commit (Str8 sub (int+ j 3) (int- (Str8 length a) (int+ j 3)) a))))
+            (if (or (null? l) (null? r)) () (list (list l r) (git-merge-bases gitdir (list l) r))))))
+      ((not (null? i))
+        (let ((l (commit (Str8 sub 0 i a))) (r (commit (Str8 sub (int+ i 2) (int- (Str8 length a) (int+ i 2)) a))))
+          (if (or (null? l) (null? r)) () (list (list r) (list l)))))
+      (#t (let ((c (git-commit-of gitdir a))) (if (null? c) () (list (list c) ())))))))
+
+; A path as a commit's tree holds it: (MODE . SHA) for a file or a
+; directory, the whole tree for ".", () when the tree lacks it.
+(def %path-key
+  (fn (_ gitdir sha path)
+    (def tree (git-tree-of gitdir sha))
+    (if (str=? path ".") (pair "40000" tree)
+      (let go ((t tree) (parts (List filter (fn (_ s) (not (str=? s ""))) (Str8 split "/" path))))
+        (if (or (null? t) (null? parts)) ()
+          (let ((e (List find (fn (_ e) (str=? (first (rest e)) (first parts))) (git-tree-entries (git-object-read gitdir t)))))
+            (match
+              ((null? e) ())
+              ((null? (rest parts)) (pair (first e) (first (rest (rest e)))))
+              ((str=? (first e) "40000") (go (first (rest (rest e))) (rest parts)))
+              (#t ()))))))))
+
+; Whether two commits hold the same at every one of paths: git's TREESAME.
+(def %treesame?
+  (fn (_ gitdir a b paths)
+    (List all? (fn (_ p) (equal? (%path-key gitdir a p) (%path-key gitdir b p))) paths)))
+
 ; The commits reachable from the shas starts but not from those in
 ; excluded, newest committer time first, each once, as git walks them; at
-; most limit of them (() for all).
+; most limit of them (() for all).  With paths, git's default history
+; simplification: a commit that holds the same at paths as a parent is
+; not listed, and is walked through that parent alone, the first such;
+; a root commit lacking them all is not listed.
 (def %walk
-  (fn (_ gitdir starts excluded limit)
+  (fn (_ gitdir starts excluded limit . more)
+    (def paths (if (null? more) () (first more)))
     (def insert
       (fn (self item pending)
         (match
@@ -267,9 +319,15 @@
            (let ((cur (rest (first pending))))
              (if (or (known? cur seen) (known? cur excluded))
                (self (rest pending) seen out n)
-               (let ((parents (List filter (fn (_ kv) (str=? (first kv) "parent")) (git-headers gitdir cur))))
-                 (self (List fold (fn (_ acc p) (queue acc (rest p))) (rest pending) parents)
-                   (pair cur seen) (pair cur out) (int+ n 1))))))))
+               (let ((parents (List map rest (List filter (fn (_ kv) (str=? (first kv) "parent")) (git-headers gitdir cur)))))
+                 (let ((same (if (null? paths) () (List find (fn (_ p) (%treesame? gitdir cur p paths)) parents))))
+                   (let ((listed? (match
+                                    ((null? paths) #t)
+                                    ((not (null? same)) #f)
+                                    ((null? parents) (List any? (fn (_ p) (not (null? (%path-key gitdir cur p)))) paths))
+                                    (#t #t))))
+                     (self (List fold queue (rest pending) (if (null? same) parents (list same)))
+                       (pair cur seen) (if listed? (pair cur out) out) (if listed? (int+ n 1) n))))))))))
      (List fold queue () starts) () () 0)))
 
 ; The commits revisions name, as git's revision walk lists them: those
@@ -295,24 +353,39 @@
       ((eq? (first pretty) (lit bad)) (%bad-pretty pretty))
       ((not (null? (%drawing-refusal drawing))) (%drawing-refusal drawing))
       (#t
-        (let ((rev (if (null? operands) "HEAD" (first operands))))
-          (let ((sha (git-commit-of gitdir rev)))
-            (match
-              ((and (null? sha) (not (null? (git-rev-trouble gitdir rev))))
-                (git-fatal (git-rev-trouble gitdir rev)))
-              ((null? sha)
-                (list (lit err)
-                  (Str8 join "\n"
-                    (list (Str8 append "fatal: ambiguous argument '" rev "': unknown revision or path not in the working tree.")
-                          "Use '--' to separate paths from revisions, like this:"
-                          "'git <command> [<revision>...] -- [<file>...]'"
-                          ""))
-                  128))
-              (#t
-                (let ((commits (%walk gitdir (list sha) () limit)))
-                  (list (lit out)
-                    (Str8 join (if (%apart? pretty) "\n" "") (List map (fn (_ c) (%show-commit gitdir c pretty patch? forms #f)) commits))
-                    0))))))))))
+        ; what follows a "--", all of it paths; #f when there is none
+        (let ((dashed (let seek ((os ops)) (match ((null? os) #f) ((str=? (first os) "--") (rest os)) (#t (seek (rest os)))))))
+          (let ((before (if (eq? dashed #f) operands (List take (int- (List length operands) (List length dashed)) operands))))
+            ; a revision git cannot resolve for a reason of its own
+            (let ((trouble (List find (fn (_ a) (and (null? (%log-rev gitdir a)) (not (null? (git-rev-trouble gitdir a))))) before)))
+              (if (not (null? trouble)) (git-fatal (git-rev-trouble gitdir trouble))
+                (let ((split (git-split-operands wd (fn (_ a) (not (null? (%log-rev gitdir a)))) operands dashed)))
+                  (if (not (first split)) (first (rest split))
+                    ; the checks above resolved each operand too: their warnings dropped,
+                    ; so each is said once, as git says it
+                    (let ((revs (do (git-rev-warnings!) (List map (fn (_ a) (%log-rev gitdir a)) (first (rest split)))))
+                          (paths (List map (fn (_ p) (if (and (< 1 (Str8 length p)) (Str8 ends? "/" p)) (Str8 sub 0 (int- (Str8 length p) 1) p) p))
+                                   (first (rest (rest split))))))
+                      (let ((starts (List flat-map first revs)) (ends (List flat-map (fn (_ r) (first (rest r))) revs)))
+                        (let ((head (if (null? starts) (git-commit-of gitdir "HEAD") ())))
+                          (if (and (null? starts) (null? head))
+                            (let ((t (let ((b (%head-branch gitdir)))
+                                       (if (null? b) (git-rev-trouble gitdir "HEAD")
+                                         (Str8 append "your current branch '" b "' does not have any commits yet")))))
+                              (if (not (null? t)) (git-fatal t)
+                                (list (lit err)
+                                  (Str8 join "\n"
+                                    (list "fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree."
+                                          "Use '--' to separate paths from revisions, like this:"
+                                          "'git <command> [<revision>...] -- [<file>...]'"
+                                          ""))
+                                  128)))
+                            (let ((commits (%walk gitdir (if (null? starts) (list head) starts)
+                                             (if (null? ends) () (%walk gitdir ends () ())) limit paths)))
+                              (list (lit out)
+                                (Str8 join (if (%apart? pretty) "\n" "")
+                                  (List map (fn (_ c) (%show-commit gitdir c pretty patch? forms paths #f)) commits))
+                                0)))))))))))))))))
 
 ; --- show ---
 
@@ -480,7 +553,7 @@
 ; line git ends it with, and its --numstat and --stat against its first
 ; parent.  log draws no change for a merge at all (merges? #f).
 (def %show-commit
-  (fn (_ gitdir sha pretty patch? forms merges?)
+  (fn (_ gitdir sha pretty patch? forms paths merges?)
     (def kind (first pretty))
     (def parents (List map rest (List filter (fn (_ kv) (str=? (first kv) "parent")) (git-headers gitdir sha))))
     (def merge? (< 1 (List length parents)))
@@ -493,8 +566,8 @@
     (def gap (if (or (eq? kind (lit oneline)) (eq? kind (lit line)) (%empty-format? pretty)) "" "\n"))
     (def old (if (null? parents) () (git-tree-of gitdir (first parents))))
     (def new (git-tree-of gitdir sha))
-    (def lead (if (null? drawn) "" (git-tree-forms gitdir old new drawn)))
-    (def patch (if (and patch? (not merge?) (not names?)) (git-tree-patch gitdir old new #f) ""))
+    (def lead (if (null? drawn) "" (git-tree-forms gitdir old new drawn paths)))
+    (def patch (if (and patch? (not merge?) (not names?)) (git-tree-patch gitdir old new #f paths) ""))
     (def none? (fn (_ s) (= (Str8 length s) 0)))
     (match
       ((and (not patch?) (null? forms)) head)
@@ -570,12 +643,12 @@
                          (sep (if (and after-commit? (%apart? pretty)) "\n" "")))
                      (match
                        ((str=? type "commit")
-                         (self (rest ns) (pair (Str8 append sep (%show-commit gitdir sha pretty patch? forms #t)) acc) #t))
+                         (self (rest ns) (pair (Str8 append sep (%show-commit gitdir sha pretty patch? forms () #t)) acc) #t))
                        ((str=? type "tag")
                          (let ((target (git-commit-of gitdir sha)))
                            (self (rest ns)
                                  (pair (Str8 append sep (%show-tag gitdir sha)
-                                         (if (null? target) "" (%show-commit gitdir target pretty patch? forms #t)))
+                                         (if (null? target) "" (%show-commit gitdir target pretty patch? forms () #t)))
                                        acc)
                                  (not (null? target)))))
                        ((str=? type "tree") (self (rest ns) (pair (%show-tree gitdir sha (first (first ns))) acc) #f))
