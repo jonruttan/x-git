@@ -1,5 +1,5 @@
 # @weight 2
-# @timeout-scale 2
+# @timeout-scale 3
 
 diff, against git itself: the working directory against the index, the
 index against HEAD, revisions against each other, --stat.  The loose
@@ -334,3 +334,49 @@ of the repository of their own.
 ```
 ---
     (() #t (" Author: A <a@b.c>" " 2 files changed, 1 insertion(+)" " rename s => s 2 (94%)" " rename k => \"\\303\\251\" (100%)" ""))
+
+## A...B
+
+What B changed since it parted from A: the merge base of the two against
+B, an end left empty HEAD.  Of several merge bases, git takes the newest
+and warns; with none, or beside another revision or --cached, it is
+refused.
+
+### the merge base against B, in each form, at a path, with several bases
+
+```git
+(def %mb-d (let ((t (File temp "/tmp/x-git-mb-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@b.c && git init -q -b main ."
+    " && n=0 && t() { n=$((n+1)); export GIT_COMMITTER_DATE=\"@$((1767225600+n)) +0000\" GIT_AUTHOR_DATE=\"@$((1767225600+n)) +0000\"; }"
+    " && c() { t; git commit -q \"$@\"; }"
+    " && printf '1\\n2\\n3\\n4\\n5\\n' >f && echo g >g && git add . && c -m one && git branch x"
+    " && sed 's/1/one/' f >f.t && mv f.t f && c -am main-f"
+    " && git checkout -q x && sed 's/5/five/' f >f.t && mv f.t f && echo h >h && git add h && c -am x-f"
+    " && git checkout -q -b p main && t && git merge -q --no-ff x -m pm"
+    " && git checkout -q -b q x && t && git merge -q --no-ff main -m qm && echo q >>g && c -am q2 && git checkout -q main")
+  %mb-d))
+(def %mb-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %mb-d (pair "diff" ops)))) (g (apply git-oracle-in (pair %mb-d (pair "diff" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%mb-same? "main...x") (%mb-same? "x...main") (%mb-same? "...x") (%mb-same? "main...") (%mb-same? "--stat" "main...x")
+             (%mb-same? "--name-status" "main...x") (%mb-same? "main...x" "--" "f") (%mb-same? "p...q")))
+```
+---
+    (#t #t #t #t #t #t #t #t)
+
+### refused: no merge base, an end that is none, beside another revision or --cached
+
+```git
+(def %mb-d (let ((t (File temp "/tmp/x-git-mb-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@b.c && git init -q -b main ."
+    " && echo a >a && git add a && git commit -q -m one && git branch x"
+    " && git checkout -q --orphan lone && git rm -q -f a && echo z >z && git add z && git commit -q -m lone && git checkout -q main")
+  %mb-d))
+(def %mb-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %mb-d (pair "diff" ops)))) (g (apply git-oracle-in (pair %mb-d (pair "diff" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+; git's usage is its own text: the statuses, x-git's and git's, are what is compared
+(def %mb-status (fn (_ . ops) (let ((x (apply git-text-in (pair %mb-d (pair "diff" ops)))) (g (apply git-oracle-in (pair %mb-d (pair "diff" ops))))) (do (Heap collect) (list (first x) (first g))))))
+(write (list (%mb-same? "main...lone") (%mb-same? "main...nope") (%mb-same? "HEAD...HEAD")
+             (%mb-status "main...x" "main") (%mb-status "main" "main...x") (%mb-status "--cached" "main...x")))
+```
+---
+    (#t #t #t (129 129) (129 129) (129 129))

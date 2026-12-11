@@ -23,7 +23,7 @@
   git-previous-branch)
 (import git/reflog git-reflog-entries)
 (import git/diff git-tree-patch git-tree-forms git-split-operands)
-(import git/threeway git-merge-bases)
+(import git/ancestry git-merge-bases)
 (import git/quote git-quote-path)
 
 (import x/core/doors int+ int-)

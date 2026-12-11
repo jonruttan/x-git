@@ -23,7 +23,8 @@
 (import x/sys/gc Heap)
 (import git/objects git-object-read git-object-text git-read-file git-hash)
 (import git/commands git-fatal git-no-repo git-unknown-option)
-(import git/refs git-tree-of git-rev-parse)
+(import git/refs git-tree-of git-rev-parse git-rev-warn!)
+(import git/ancestry git-merge-bases)
 (import git/index git-index-read git-tree-files git-modes-kept? git-work-mode)
 (import git/work git-work-exists? git-work-read)
 (import git/renames git-find-renames git-find-renames-of git-blob-bytes git-rename-name git-max-score)
@@ -1007,7 +1008,7 @@
 ; --- diff ---
 
 (def git-diff-options
-  (Opts declare "git diff" "[--cached] [--stat] [--numstat] [--raw] [--name-only | --name-status] [<revision> [<revision>]] [--] [<path>...]" ()
+  (Opts declare "git diff" "[--cached] [--stat] [--numstat] [--raw] [--name-only | --name-status] [<revision> [<revision>] | <revision>...<revision>] [--] [<path>...]" ()
     (list
       (Opts flag "--cached" "--staged" "The index against HEAD, not the working directory against the index")
       (Opts flag "--stat" "A row a file and the summary, not the changes")
@@ -1095,16 +1096,39 @@
               ""))
       128)))
 
-; A revision operand as the revisions it names: "A..B" its two ends, an
-; end left empty HEAD; () when it names none.
+; The two ends of "A..B" or "A...B", an end left empty HEAD; () for an
+; operand with no dots.
+(def %ends-of
+  (fn (_ a)
+    (let ((i (Str8 index-of ".." a)))
+      (if (null? i) ()
+        (let ((gap (if (Str8 includes? "..." a) 3 2)))
+          (let ((l (Str8 sub 0 i a)) (r (Str8 sub (int+ i gap) (int- (Str8 length a) (int+ i gap)) a)))
+            (list (if (str=? l "") "HEAD" l) (if (str=? r "") "HEAD" r))))))))
+
+; A revision operand as the revisions it names: "A..B" and "A...B" their
+; two ends; () when it names none.
 (def %revs-of
   (fn (_ gitdir a)
-    (let ((i (Str8 index-of ".." a)))
-      (if (or (null? i) (Str8 includes? "..." a))
-        (if (null? (git-rev-parse gitdir a)) () (list a))
-        (let ((l (Str8 sub 0 i a)) (r (Str8 sub (int+ i 2) (int- (Str8 length a) (int+ i 2)) a)))
-          (let ((l (if (str=? l "") "HEAD" l)) (r (if (str=? r "") "HEAD" r)))
-            (if (or (null? (git-rev-parse gitdir l)) (null? (git-rev-parse gitdir r))) () (list l r))))))))
+    (let ((ends (%ends-of a)))
+      (match
+        ((null? ends) (if (null? (git-rev-parse gitdir a)) () (list a)))
+        ((List any? (fn (_ e) (null? (git-rev-parse gitdir e))) ends) ())
+        (#t ends)))))
+
+; "A...B" as diff takes it: (#t (BASE B)), BASE the merge base of A and
+; B, or (#f REFUSAL) when there is none.  Of several, git takes the
+; newest, and warns.
+(def %merge-base-revs
+  (fn (_ gitdir a)
+    (def ends (%ends-of a))
+    (def bases (git-merge-bases gitdir (list (git-rev-parse gitdir (first ends))) (git-rev-parse gitdir (first (rest ends)))))
+    (match
+      ((null? bases) (list #f (git-fatal (Str8 append a ": no merge base"))))
+      (#t
+        (let ((base (List last bases)))
+          (do (if (< 1 (List length bases)) (git-rev-warn! (Str8 append a ": multiple merge bases, using " base)) ())
+              (list #t (list base (first (rest ends))))))))))
 
 ; The operands split as git splits them: (#t REVS PATHS), or (#f REFUSAL),
 ; REVS the operands rev? takes for revisions, as given.  Before a "--"
@@ -1153,27 +1177,36 @@
       ((and (Opts on? o "--name-only") (Opts on? o "--name-status"))
         (git-fatal "options '--name-only', '--name-status', '--check', and '-s' cannot be used together"))
       (#t
-        (let ((revs (List flat-map (fn (_ a) (%revs-of gitdir a)) (first (rest split)))) (paths (first (rest (rest split)))))
-          (let ((bad (List find (fn (_ r) (null? (git-tree-of gitdir r))) revs)))
-            (if (not (null? bad)) (git-fatal (Str8 append "bad revision '" bad "'"))
-              (let ((sides
-                      (match
-                        ((= (List length revs) 2)
-                          (list (%tree-side gitdir (git-tree-of gitdir (first revs)))
-                                (%tree-side gitdir (git-tree-of gitdir (first (rest revs)))) #f))
-                        ((= (List length revs) 1)
-                          (if (Opts on? o "--cached")
-                            (list (%tree-side gitdir (git-tree-of gitdir (first revs))) (%index-side gitdir) #f)
-                            (list (%tree-side gitdir (git-tree-of gitdir (first revs))) (%work-side wd gitdir) #t)))
-                        ((Opts on? o "--cached")
-                          (list (%tree-side gitdir (git-tree-of gitdir "HEAD")) (%index-side gitdir) #f))
-                        (#t (list (%index-side gitdir) (%work-side wd gitdir) #t)))))
-                (let ((changes
-                        (List filter
-                          (fn (_ c) (git-in-paths? paths (first c)))
-                          (%changed wd gitdir (first sides) (first (rest sides)) (first (rest (rest sides)))))))
-                  (let ((changes (%renamed wd gitdir changes (first (rest (rest sides))))))
-                    (list (lit out) (%diff-forms gitdir o changes (first (rest (rest sides)))) 0)))))))))))
+        (let ((tokens (first (rest split))) (paths (first (rest (rest split)))))
+          ; A...B: the merge base against B, and alone, as git takes it
+          (let ((based (let ((sym (List find (fn (_ a) (Str8 includes? "..." a)) tokens)))
+                         (match
+                           ((null? sym) (list #t (List flat-map (fn (_ a) (%revs-of gitdir a)) tokens)))
+                           ((or (< 1 (List length tokens)) (Opts on? o "--cached"))
+                             (list #f (list (lit err) (Opts usage git-diff-options) 129)))
+                           (#t (%merge-base-revs gitdir sym))))))
+            (if (not (first based)) (first (rest based))
+              (let ((revs (first (rest based))))
+                (let ((bad (List find (fn (_ r) (null? (git-tree-of gitdir r))) revs)))
+                  (if (not (null? bad)) (git-fatal (Str8 append "bad revision '" bad "'"))
+                    (let ((sides
+                            (match
+                              ((= (List length revs) 2)
+                                (list (%tree-side gitdir (git-tree-of gitdir (first revs)))
+                                      (%tree-side gitdir (git-tree-of gitdir (first (rest revs)))) #f))
+                              ((= (List length revs) 1)
+                                (if (Opts on? o "--cached")
+                                  (list (%tree-side gitdir (git-tree-of gitdir (first revs))) (%index-side gitdir) #f)
+                                  (list (%tree-side gitdir (git-tree-of gitdir (first revs))) (%work-side wd gitdir) #t)))
+                              ((Opts on? o "--cached")
+                                (list (%tree-side gitdir (git-tree-of gitdir "HEAD")) (%index-side gitdir) #f))
+                              (#t (list (%index-side gitdir) (%work-side wd gitdir) #t)))))
+                      (let ((changes
+                              (List filter
+                                (fn (_ c) (git-in-paths? paths (first c)))
+                                (%changed wd gitdir (first sides) (first (rest sides)) (first (rest (rest sides)))))))
+                        (let ((changes (%renamed wd gitdir changes (first (rest (rest sides))))))
+                          (list (lit out) (%diff-forms gitdir o changes (first (rest (rest sides)))) 0))))))))))))))
 
 ; One tree against another in the forms diff takes as flags -- --raw,
 ; --numstat, --stat, --name-only or --name-status -- as diff draws them;

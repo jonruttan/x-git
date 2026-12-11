@@ -373,6 +373,9 @@
 
 (def %warn! (fn (_ line) (Vector set! 0 (Str8 append (Vector ref 0 %warnings) "warning: " line "\n") %warnings)))
 
+; A warning a command raises as it reads its revisions, said with these.
+(def git-rev-warn! %warn!)
+
 ; The warnings gathered, taken: "" when there are none.
 (def git-rev-warnings!
   (fn (_)
@@ -593,4 +596,4 @@
     (def k (%count (Str8 sub 3 (int- (Str8 length spec) 4) spec)))
     (if (or (null? k) (not (Str8 ends? "}" spec)) (= k 0)) () (%previous-branch gitdir k))))
 
-(provide git/refs git-ref-read git-ref-names git-rev-warnings! git-rev-parse git-rev-path-missing git-rev-log-short git-rev-trouble git-log-ref git-previous-branch git-tree-of git-commit-of git-headers)
+(provide git/refs git-ref-read git-ref-names git-rev-warn! git-rev-warnings! git-rev-parse git-rev-path-missing git-rev-log-short git-rev-trouble git-log-ref git-previous-branch git-tree-of git-commit-of git-headers)
