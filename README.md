@@ -128,7 +128,7 @@ The detail of each command:
   a cherry-pick, a cherry-pick by the picked commit's author
 - status tells of a revert or a cherry-pick in progress, a sequence of
   them too, as git does
-- `diff [--cached] [--stat] [--numstat] [--raw] [--name-only | --name-status] [<revision> [<revision>] | <A>..<B>] [--] [<path>...]`:
+- `diff [--cached] [--stat] [--numstat] [--raw] [--name-only | --name-status] [<revision> [<revision>] | <A>..<B> | <A>...<B>] [--] [<path>...]`:
   git's unified form, hunks with three lines of context headed by the
   line git's default takes for a function; the edit script as git's
   xdiff makes it (Myers, its cut-offs for an expensive comparison, and
@@ -150,7 +150,9 @@ The detail of each command:
   more; a path turned from a link to a file or back, a deletion and a
   creation, as git draws a typechange; operands placed as git places
   them, one that is neither a revision nor a path in the working tree
-  refused in its words
+  refused in its words; `A...B` the merge base of A and B against B, an
+  end left empty HEAD, of several bases the newest with git's warning,
+  refused with none, or beside another revision or `--cached`
 - `init [-b <branch>] [<directory>]`, the first branch `init.defaultBranch`
   when no `-b` is given (the hints git prints for an unnamed first branch
   are not printed), `branch [-d] [<branch> [<start>]]`,
@@ -342,7 +344,8 @@ DIR holds this tree and x-ssh, each found by the name its bundle.xon gives.
     lib/git/sequencer.x   what revert and cherry-pick share: the steps, and the sequencer
     lib/git/revert.x      revert
     lib/git/pick.x        cherry-pick
-    lib/git/threeway.x    the merge base, files and trees merged three ways
+    lib/git/ancestry.x    the merge base
+    lib/git/threeway.x    files and trees merged three ways
     lib/git/renames.x     renames, as git finds them
     lib/git/paths.x       rm, mv
     lib/git/ignore.x      gitignore(5)
