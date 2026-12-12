@@ -74,7 +74,9 @@ The detail of each command:
 - `cat-file (-t | -s | -p | -e) <object>` and `cat-file <type> <object>`
   on loose and packed objects (OFS and REF deltas applied); a tree printed
   as git prints one
-- `rev-parse <revision>...`
+- `rev-parse [--short[=<n>]] <revision>...`: `--short` one revision
+  abbreviated, to seven digits or `<n>` (four at the least), longer while
+  another object begins the same way
 - `ls-tree [-r] [-t] [-l] [--name-only] <tree-ish> [<path>...]`
 - `log [-s] [-p] [--stat] [--numstat] [--raw] [--name-only | --name-status]
   [--oneline | --pretty=<format> | --format=<format>] [-<number> |
