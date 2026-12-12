@@ -73,6 +73,7 @@ git log -1 --format='%an %s'              # -> Ada more a
 git show -s --format=%ad                  # -> Sat Jan 31 12:00:00 2026 +0000
 git show --stat --oneline | head -1       # -> 42a9116 more a
 git rev-parse HEAD^         # -> d72dcef5c60e37b02b5cb4c6057e0ee3053337f2
+git rev-parse --short HEAD^ # -> d72dcef
 git cat-file -t HEAD                      # -> commit
 git cat-file -p HEAD^ | head -1
                             # -> tree 20e50a07feffafe7699bf38ff4027a606f406eaa
@@ -89,7 +90,7 @@ git hash-object a.txt       # -> 814f4a422927b82f5f8a43f8fab6d3839e3983f2
 | `diff --stat` `--numstat` `--raw` `--name-only` `--name-status` | or counted |
 | `reflog`                           | where HEAD has been                   |
 | `describe [--tags]`                | the nearest tag, and how far          |
-| `rev-parse REVISION`               | a revision's full name                |
+| `rev-parse [--short] REVISION`     | a revision's name, full or short      |
 | `cat-file -t` `-s` `-p` `-e OBJECT` | its type, size or text; is it there |
 | `hash-object [-w] FILE`            | a file's name as a blob; `-w` writes it |
 | `ls-tree [-r] TREE` `ls-files [-s]` | a tree's entries; the index's        |
@@ -155,7 +156,7 @@ git ls-remote . | cut -f2 | head -2       # -> HEAD
 ```git
 git init > /dev/null
 git stash 2>&1    # -> git: 'stash' is not a git command. See 'git --help'.
-git rev-parse --short HEAD 2>&1 | head -1 # -> error: unknown option `short'
+git rev-parse --verify HEAD 2>&1 | head -1 # -> error: unknown option `verify'
 git log --graph 2>&1 | head -1            # -> error: unknown option `graph'
 git commit --amend -m x 2>&1 | head -1    # -> error: unknown option `amend'
 git init -q ../other 2>&1 | head -1       # -> error: unknown switch `q'
