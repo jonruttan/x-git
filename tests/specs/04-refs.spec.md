@@ -64,6 +64,49 @@ after; HEAD is symbolic.  Every expectation is git's own answer on it.
 ---
     (#t 128 128)
 
+### --short: seven digits, or N, four at the least and forty at the most
+
+```git
+(def %rf (git-fixture-refs))
+(def %short-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %rf (pair "rev-parse" ops)))) (g (apply git-oracle-in (pair %rf (pair "rev-parse" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%short-same? "--short" "HEAD") (%short-same? "--short=10" "v1") (%short-same? "--short=2" "HEAD:f.txt")
+             (%short-same? "--short=50" "side") (%short-same? "--short=abc" "HEAD") (%short-same? "--short=4" "--short=9" "HEAD")
+             (%short-same? "--short" (git-sha-in %rf "HEAD~1"))))
+```
+---
+    (#t #t #t #t #t #t #t)
+
+### --short longer while another object begins the same way, and packed
+
+```git
+(def %ab-d (let ((t (File temp "/tmp/x-git-ab-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+; "blob 96" and "blob 262" both begin 59b7; "blob 296" and "blob 338" 7ead
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && git init -q . && for i in 96 262 296; do echo \"blob $i\" | git hash-object -w --stdin >/dev/null; done"
+    " && git repack -a -d -q && echo 'blob 338' | git hash-object -w --stdin >/dev/null")
+  %ab-d))
+(def %ab-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %ab-d (pair "rev-parse" ops)))) (g (apply git-oracle-in (pair %ab-d (pair "rev-parse" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%ab-same? "--short=4" "59b7694626074f16f239909447fc9065314ce9bd")
+             (%ab-same? "--short=4" "59b747f1fddbaa7c01e894e473b5ae533b666663")
+             (%ab-same? "--short=4" "7ead4eb2dca604814501dd1780e5e822700bd1de")
+             (%ab-same? "--short=4" "7ead89030abe6db7929b2650646f46d1d00dd01f")
+             (rest (git-text-in %ab-d "rev-parse" "--short=4" "7ead89030abe6db7929b2650646f46d1d00dd01f"))))
+```
+---
+    (#t #t #t #t "7ead8\n")
+
+### --short wants one revision that is there
+
+```git
+(def %rf (git-fixture-refs))
+(def %short-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %rf (pair "rev-parse" ops)))) (g (apply git-oracle-in (pair %rf (pair "rev-parse" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%short-same? "--short") (%short-same? "--short" "HEAD" "v1") (%short-same? "--short" "nosuch")
+             (%short-same? "--short" "f.txt") (%short-same? "--short" "HEAD@{9}")
+             (git-text-in %rf "rev-parse" "--short" "HEAD" "v1")))
+```
+---
+    (#t #t #t #t #t (128 . "fatal: Needed a single revision\n"))
+
 ## cat-file through a revision
 
 ### a commit by its branch, a blob by its path
