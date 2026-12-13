@@ -17,7 +17,7 @@
 (import git/opts git-opts-parse)
 (import x/sys/file File)
 (import x/sys/posix Sys)
-(import git/objects git-hash git-object-write! git-object-read git-tree-pretty git-read-file)
+(import git/objects git-hash git-object-write! git-object-read git-tree-pretty git-read-file git-resolve)
 (import git/refs git-rev-parse git-rev-path-missing git-rev-trouble)
 
 (import x/core/doors int+ int- str-make str->ptr ptr->int int->ptr mem-copy ptr-ref ptr-set! str-byte-len)
@@ -214,7 +214,35 @@
 ; --- rev-parse ---
 
 (def git-rev-parse-options
-  (Opts declare "git rev-parse" "<revision>..." () ()))
+  (Opts declare "git rev-parse" "[--short[=<n>]] <revision>..." () ()))
+
+; --short and --short=N taken off the line: (LENGTH-OR-() . REST).  The
+; last one counts; N is read as git reads it, its leading digits or 0.
+(def %short-length
+  (fn (_ ops)
+    (def digits
+      (fn (_ s)
+        ((fn (self i)
+           (if (and (int< i (Str8 length s)) (Str8 includes? (Str8 sub i 1 s) "0123456789"))
+             (self (int+ i 1))
+             (if (= i 0) 0 (%str->number (Str8 sub 0 i s) 10))))
+         0)))
+    (let go ((ws ops) (n ()) (kept ()))
+      (match
+        ((null? ws) (pair n (List reverse kept)))
+        ((str=? (first ws) "--short") (go (rest ws) 7 kept))
+        ((Str8 starts? "--short=" (first ws))
+          (go (rest ws) (digits (Str8 sub 8 (int- (Str8 length (first ws)) 8) (first ws))) kept))
+        (#t (go (rest ws) n (pair (first ws) kept)))))))
+
+; The name cut to N digits, four at the least and forty at the most, and
+; longer while another object begins the same way.
+(def %abbrev
+  (fn (_ gitdir sha n)
+    ((fn (self k)
+       (if (or (int< 39 k) (not (null? (git-resolve gitdir (Str8 sub 0 k sha))))) (Str8 sub 0 (if (int< 40 k) 40 k) sha)
+         (self (int+ k 1))))
+     (if (int< n 4) 4 n))))
 
 ; git's refusal of a revision nothing answers to, hint lines and all, on
 ; standard error; on standard output the names resolved before it and
@@ -233,11 +261,21 @@
 
 (def git-rev-parse-command
   (fn (_ wd gitdir ops)
-    (def o (Opts parse git-rev-parse-options ops))
+    (def sl (%short-length ops))
+    (def o (Opts parse git-rev-parse-options (rest sl)))
     (match
       ((Opts help? git-rev-parse-options ops) (list (lit out) (Opts usage git-rev-parse-options) 0))
       ((not (null? (Opts unknown o))) (git-unknown-option (Opts unknown o) (Opts usage git-rev-parse-options)))
       ((null? gitdir) (git-no-repo))
+      ; --short: one revision, abbreviated, as git's --verify takes it
+      ((not (null? (first sl)))
+        (let ((revs (Opts operands o)))
+          (let ((sha (if (= (List length revs) 1) (git-rev-parse gitdir (first revs)) ())))
+            (match
+              ((not (null? sha)) (list (lit out) (Str8 append (%abbrev gitdir sha (first sl)) "\n") 0))
+              ((and (= (List length revs) 1) (not (null? (git-rev-trouble gitdir (first revs)))))
+                (git-fatal (git-rev-trouble gitdir (first revs))))
+              (#t (git-fatal "Needed a single revision"))))))
       (#t
         (let go ((revs (Opts operands o)) (lines ()))
           (if (null? revs) (list (lit out) (Str8 join "" (List reverse lines)) 0)
