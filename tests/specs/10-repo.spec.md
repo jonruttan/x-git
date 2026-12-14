@@ -72,6 +72,51 @@ repository of its own.
 ---
     (#t #t (0 . "  loose\n* main\n") 1 1 1)
 
+### --list and -l: the branches a pattern takes, `*` across slashes, in case; refused beside -d
+
+```git
+(def %bl-d (let ((t (File temp "/tmp/x-git-bl-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && git init -q -b main . && git config user.email a@b.c && git config user.name A"
+    " && echo a >a && git add a && git commit -q -m one"
+    " && for b in feat/x feat/y/z fix x.y; do git branch $b; done && git pack-refs --all && git branch loose")
+  %bl-d))
+(def %bl-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %bl-d (pair "branch" ops)))) (g (apply git-oracle-in (pair %bl-d (pair "branch" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(def %bl-status (fn (_ . ops) (let ((x (apply git-text-in (pair %bl-d (pair "branch" ops)))) (g (apply git-oracle-in (pair %bl-d (pair "branch" ops))))) (do (Heap collect) (list (first x) (first g))))))
+(write (list (%bl-same? "--list") (%bl-same? "-l") (%bl-same? "--list" "feat*") (%bl-same? "--list" "f*") (%bl-same? "-l" "fix" "feat/x")
+             (%bl-same? "--list" "?ix") (%bl-same? "--list" "[fm]*") (%bl-same? "--list" "MAIN") (%bl-same? "--list" "nope")
+             (%bl-same? "fix" "--list") (%bl-same? "--list" "--" "feat/x") (%bl-same? "--list=feat")
+             (git-text-in %bl-d "branch" "-l" "feat/*")
+             (%bl-status "--list" "-d" "fix") (%bl-status "-d" "--list" "fix")))
+```
+---
+    (#t #t #t #t #t #t #t #t #t #t #t #t (0 . "  feat/x\n  feat/y/z\n") (129 129) (129 129))
+
+### a detached HEAD listed first, matched as HEAD: at a commit, a tag, a remote branch, a branch, and from one after a commit
+
+```git
+(def %bl-d (let ((t (File temp "/tmp/x-git-bl-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && git init -q -b main . && git config user.email a@b.c && git config user.name A"
+    " && echo a >a && git add a && git commit -q -m one && git branch fix && git tag v1 && git update-ref refs/remotes/origin/fix fix")
+  %bl-d))
+(def %bl-sh (fn (_ cmd) (Proc run! (list "/bin/sh" "-c" (Str8 append "cd \"$0\" && " cmd) %bl-d))))
+(def %bl-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %bl-d (pair "branch" ops)))) (g (apply git-oracle-in (pair %bl-d (pair "branch" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(%bl-sh "git checkout -q --detach")
+(def %at-head (list (%bl-same?) (%bl-same? "--list" "HEAD") (%bl-same? "-l" "*") (%bl-same? "-l" "f*") (Str8 starts? "* (HEAD detached at " (rest (git-text-in %bl-d "branch" "-l" "H*")))))
+(%bl-sh "git checkout -q main && git checkout -q v1")
+(def %at-tag (%bl-same?))
+(%bl-sh "git checkout -q main && git checkout -q origin/fix")
+(def %at-remote (%bl-same?))
+(%bl-sh "git checkout -q main && git checkout -q --detach fix")
+(def %at-branch (%bl-same?))
+(%bl-sh "echo b >>a && git commit -q -am two")
+(def %from (list (%bl-same?) (Str8 starts? "* (HEAD detached from " (rest (git-text-in %bl-d "branch")))))
+(write (list %at-head %at-tag %at-remote %at-branch %from))
+```
+---
+    ((#t #t #t #t #t) #t #t #t (#t #t))
+
 ## tag
 
 ### the list, a tag made at a revision and seen by git, a tag deleted
