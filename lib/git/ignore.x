@@ -77,6 +77,9 @@
 
 (def %segment? (fn (_ p s) (%glob? p 0 (Str8 length p) s 0 (Str8 length s))))
 
+; Does a glob match the whole of a name, `*` across slashes too?
+(def git-glob? %segment?)
+
 ; --- a pattern against a path ---
 
 ; Do the pattern's segments match the path's from its start, `**` taking
@@ -236,5 +239,5 @@
     (def rule-of (git-ignore-matcher wd gitdir (if (null? given) () (first given))))
     (fn (_ path dir?) (let ((r (rule-of path dir?))) (if (null? r) #f (not (first r)))))))
 
-(provide git/ignore git-ignorer git-ignore-matcher git-ignore-rule-negated? git-ignore-rule-source
+(provide git/ignore git-glob? git-ignorer git-ignore-matcher git-ignore-rule-negated? git-ignore-rule-source
   git-ignore-rule-line git-ignore-rule-text)

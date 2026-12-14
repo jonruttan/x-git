@@ -160,7 +160,10 @@ The detail of each command:
   second, refused unless there is just one merge base, and with a range
 - `init [-b <branch>] [<directory>]`, the first branch `init.defaultBranch`
   when no `-b` is given (the hints git prints for an unnamed first branch
-  are not printed), `branch [-d] [<branch> [<start>]]`,
+  are not printed), `branch [-d] [<branch> [<start>]]`, `branch (-l |
+  --list) [<pattern>...]` the branches a glob takes (`*` across slashes),
+  a detached HEAD listed first as git words it, at or from what was
+  checked out,
   `tag [-d] [<tag> [<object>]]` (lightweight tags only)
 - `checkout <branch> | <commit>`, `checkout -b <new> [<start>]`, `switch [-c <new>] <branch>`,
   `checkout --detach` and `switch --detach [<commit>]` (`-d`; switch asks a

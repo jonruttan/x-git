@@ -117,7 +117,8 @@ git log -1 --format=%s                    # -> Revert "add b"
 
 | Command                            | Does                                  |
 |------------------------------------|---------------------------------------|
-| `branch` `branch NAME [START]` `branch -d NAME` | list; make; delete       |
+| `branch` `branch -l PATTERN...`    | list; those a pattern takes           |
+| `branch NAME [START]` `branch -d NAME` | make; delete                      |
 | `switch NAME` `switch -c NEW`      | change branch; make one and change    |
 | `checkout NAME` `checkout -b NEW` `checkout -- PATH` | the older spelling  |
 | `switch --detach [COMMIT]`         | HEAD on a commit, no branch           |

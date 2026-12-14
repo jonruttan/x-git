@@ -20,7 +20,8 @@
 (import git/commands git-fatal git-no-repo git-unknown-option)
 (import git/refs git-ref-read git-ref-names git-rev-parse git-commit-of)
 (import git/config git-config-value)
-(import git/reflog git-reflog-append! git-reflog-delete!)
+(import git/reflog git-reflog-append! git-reflog-delete! git-reflog-entries)
+(import git/ignore git-glob?)
 
 (import x/core/doors int+ int-)
 
@@ -96,6 +97,54 @@
     (def head (Str8 trim (File read-all (Str8 append gitdir "/HEAD"))))
     (if (Str8 starts? "ref: refs/heads/" head) (Str8 sub 16 (int- (Str8 length head) 16) head) ())))
 
+; A detached HEAD as branch lists it, from the last checkout in HEAD's
+; log ("checkout: moving from A to B"): "(HEAD detached at B)" while
+; HEAD is still where that checkout left it, "from" once it has moved.
+; B is named as git names it: a tag or a remote-tracking branch shortly,
+; another ref by its full name, else the commit's seven digits.  "(no
+; branch)" when no checkout is logged.
+(def %detached-line
+  (fn (_ gitdir sha)
+    (def moved
+      (List find (fn (_ e) (Str8 starts? "checkout: moving from " (first (rest (rest (rest e))))))
+        (git-reflog-entries gitdir "HEAD")))
+    (if (null? moved) "(no branch)"
+      (let ((m (first (rest (rest (rest moved))))) (noid (first (rest moved))))
+        (let ((to (Str8 sub (int+ (Str8 index-of " to " m) 4) (int- (Str8 length m) (int+ (Str8 index-of " to " m) 4)) m)))
+          (let ((refs (List filter (fn (_ c) (not (null? (git-ref-read gitdir c))))
+                        (List append (if (Str8 starts? "refs/" to) (list to) ())
+                          (list (Str8 append "refs/" to) (Str8 append "refs/tags/" to)
+                                (Str8 append "refs/heads/" to) (Str8 append "refs/remotes/" to))))))
+            (let ((name
+                    (if (and (= (List length refs) 1) (str=? (or (git-commit-of gitdir (first refs)) "") noid))
+                      (let ((r (first refs)))
+                        (match
+                          ((Str8 starts? "refs/tags/" r) (Str8 sub 10 (int- (Str8 length r) 10) r))
+                          ((Str8 starts? "refs/remotes/" r) (Str8 sub 13 (int- (Str8 length r) 13) r))
+                          (#t r)))
+                      (Str8 sub 0 7 noid))))
+              (Str8 append "(HEAD detached " (if (str=? sha noid) "at " "from ") name ")"))))))))
+
+; Does a --list pattern take the name?  A glob, `*` across slashes.
+(def %listed?
+  (fn (_ patterns name)
+    (or (null? patterns) (List any? (fn (_ p) (git-glob? p name)) patterns))))
+
+; The branches, those a pattern takes when there are patterns: the one
+; HEAD is on starred, and a detached HEAD first, matched as "HEAD".
+(def %branch-list
+  (fn (_ gitdir patterns)
+    (def current (%current-branch gitdir))
+    (def head (Str8 trim (File read-all (Str8 append gitdir "/HEAD"))))
+    (list (lit out)
+      (Str8 append
+        (if (and (null? current) (%listed? patterns "HEAD") (not (null? (git-commit-of gitdir head))))
+          (Str8 append "* " (%detached-line gitdir head) "\n") "")
+        (Str8 join ""
+          (List map (fn (_ n) (Str8 append (if (and (not (null? current)) (str=? current n)) "* " "  ") n "\n"))
+            (List filter (fn (_ n) (%listed? patterns n)) (%refs-under gitdir "refs/heads/")))))
+      0)))
+
 ; A ref made at a revision's object, or deleted; the list of them when
 ; nothing is named.  kind is "branch" or "tag", prefix its directory.
 (def %ref-command
@@ -127,14 +176,7 @@
                           (Str8 append "Deleted tag '" name "' (was " (Str8 sub 0 7 sha) ")\n"))
                         0)))))))))
       ((null? operands)
-        (list (lit out)
-          (Str8 join ""
-            (List map
-              (fn (_ n) (if (str=? kind "branch")
-                          (Str8 append (if (and (not (null? current)) (str=? current n)) "* " "  ") n "\n")
-                          (Str8 append n "\n")))
-              (%refs-under gitdir prefix)))
-          0))
+        (list (lit out) (Str8 join "" (List map (fn (_ n) (Str8 append n "\n")) (%refs-under gitdir prefix))) 0))
       (#t
         (let ((name (first operands))
               (start (if (null? (rest operands)) "HEAD" (first (rest operands)))))
@@ -153,8 +195,9 @@
                     (list (lit out) "" 0))))))))))
 
 (def git-branch-options
-  (Opts declare "git branch" "[-d] [<branch> [<start-point>]]" ()
-    (list (Opts flag "-d" "--delete" "Delete the branch"))))
+  (Opts declare "git branch" "[-d] [<branch> [<start-point>]] | (-l | --list) [<pattern>...]" ()
+    (list (Opts flag "-d" "--delete" "Delete the branch")
+          (Opts flag "-l" "--list" "List the branches, those a pattern matches"))))
 
 (def git-branch
   (fn (_ wd gitdir ops)
@@ -163,6 +206,9 @@
       ((Opts help? git-branch-options ops) (list (lit out) (Opts usage git-branch-options) 0))
       ((not (null? (Opts unknown o))) (git-unknown-option (Opts unknown o) (Opts usage git-branch-options)))
       ((null? gitdir) (git-no-repo))
+      ((and (Opts on? o "--list") (Opts on? o "-d")) (list (lit err) (Opts usage git-branch-options) 129))
+      ((or (Opts on? o "--list") (and (null? (Opts operands o)) (not (Opts on? o "-d"))))
+        (%branch-list gitdir (Opts operands o)))
       (#t (%ref-command gitdir "branch" "refs/heads/" (Opts usage git-branch-options) o)))))
 
 (def git-tag-options
