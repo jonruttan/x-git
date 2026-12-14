@@ -23,7 +23,7 @@
 (import x/sys/gc Heap)
 (import git/objects git-object-read git-object-text git-read-file git-hash)
 (import git/commands git-fatal git-no-repo git-unknown-option)
-(import git/refs git-tree-of git-rev-parse git-rev-warn!)
+(import git/refs git-tree-of git-rev-parse git-rev-warn! git-commit-of)
 (import git/ancestry git-merge-bases)
 (import git/index git-index-read git-tree-files git-modes-kept? git-work-mode)
 (import git/work git-work-exists? git-work-read)
@@ -1008,9 +1008,10 @@
 ; --- diff ---
 
 (def git-diff-options
-  (Opts declare "git diff" "[--cached] [--stat] [--numstat] [--raw] [--name-only | --name-status] [<revision> [<revision>] | <revision>...<revision>] [--] [<path>...]" ()
+  (Opts declare "git diff" "[--cached] [--merge-base] [--stat] [--numstat] [--raw] [--name-only | --name-status] [<revision> [<revision>] | <revision>...<revision>] [--] [<path>...]" ()
     (list
       (Opts flag "--cached" "--staged" "The index against HEAD, not the working directory against the index")
+      (Opts flag "--merge-base" "From the merge base of the revision and HEAD, or of the two revisions")
       (Opts flag "--stat" "A row a file and the summary, not the changes")
       (Opts flag "--numstat" "Lines added and removed a file, as numbers, and its name")
       (Opts flag "--raw" "A line a file: both modes, both blobs, the change's letter, the name")
@@ -1130,6 +1131,37 @@
           (do (if (< 1 (List length bases)) (git-rev-warn! (Str8 append a ": multiple merge bases, using " base)) ())
               (list #t (list base (first (rest ends))))))))))
 
+; --merge-base's revisions as diff takes them: (#t REVS) or (#f REFUSAL).
+; With one, the merge base of it and HEAD, against the working directory
+; or, --cached, the index; with two, the merge base of both against the
+; second; with --cached and none, HEAD.  Unlike A...B, a merge base is
+; one or refused, and a range is refused too.
+(def %merge-base-flag-revs
+  (fn (_ gitdir o tokens)
+    (def n (List length tokens))
+    (def usage (list #f (list (lit err) (Opts usage git-diff-options) 129)))
+    (def tree (List find (fn (_ t) (null? (git-commit-of gitdir t))) tokens))
+    (match
+      ((List any? (fn (_ t) (Str8 includes? ".." t)) tokens)
+        (list #f (git-fatal "--merge-base does not work with ranges")))
+      ((and (= n 0) (Opts on? o "--cached")) (list #t ()))
+      ((= n 0)
+        (list #f (list (lit err) (Str8 append "error: invalid option: --merge-base\n" (Opts usage git-diff-options)) 129)))
+      ((or (< 2 n) (and (= n 2) (Opts on? o "--cached"))) usage)
+      ((List any? (fn (_ t) (null? (git-tree-of gitdir t))) tokens) usage)
+      ((not (null? tree))
+        (list #f (list (lit err)
+                   (Str8 append "error: object " (git-rev-parse gitdir tree) " is a tree, not a commit\nfatal: no merge base found\n")
+                   128)))
+      (#t
+        (let ((b (if (= n 2) (first (rest tokens)) "HEAD")))
+          (let ((bases (git-merge-bases gitdir (list (git-commit-of gitdir (first tokens))) (git-commit-of gitdir b))))
+            (match
+              ((null? bases) (list #f (git-fatal "no merge base found")))
+              ((< 1 (List length bases)) (list #f (git-fatal "multiple merge bases found")))
+              ((= n 2) (list #t (list (first bases) b)))
+              (#t (list #t (list (first bases)))))))))))
+
 ; The operands split as git splits them: (#t REVS PATHS), or (#f REFUSAL),
 ; REVS the operands rev? takes for revisions, as given.  Before a "--"
 ; each must be a revision, after it each is a path.  Without one,
@@ -1181,6 +1213,7 @@
           ; A...B: the merge base against B, and alone, as git takes it
           (let ((based (let ((sym (List find (fn (_ a) (Str8 includes? "..." a)) tokens)))
                          (match
+                           ((Opts on? o "--merge-base") (%merge-base-flag-revs gitdir o tokens))
                            ((null? sym) (list #t (List flat-map (fn (_ a) (%revs-of gitdir a)) tokens)))
                            ((or (< 1 (List length tokens)) (Opts on? o "--cached"))
                              (list #f (list (lit err) (Opts usage git-diff-options) 129)))

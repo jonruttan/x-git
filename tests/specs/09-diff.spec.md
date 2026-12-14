@@ -1,5 +1,5 @@
 # @weight 2
-# @timeout-scale 3
+# @timeout-scale 4
 
 diff, against git itself: the working directory against the index, the
 index against HEAD, revisions against each other, --stat.  The loose
@@ -380,3 +380,59 @@ refused.
 ```
 ---
     (#t #t #t (129 129) (129 129) (129 129))
+
+## --merge-base
+
+From the merge base of a revision and HEAD to the working directory, or
+with --cached the index; of two revisions, from theirs to the second.
+Unlike A...B, there must be one merge base, and a range is refused.
+
+### against the working directory, the index and a second revision, in each form, at a path
+
+```git
+(def %mf-d (let ((t (File temp "/tmp/x-git-mf-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@b.c && git init -q -b main ."
+    " && n=0 && t() { n=$((n+1)); export GIT_COMMITTER_DATE=\"@$((1767225600+n)) +0000\" GIT_AUTHOR_DATE=\"@$((1767225600+n)) +0000\"; }"
+    " && c() { t; git commit -q \"$@\"; }"
+    " && printf '1\\n2\\n3\\n4\\n5\\n' >f && echo g >g && git add . && c -m one && git branch x"
+    " && sed 's/1/one/' f >f.t && mv f.t f && c -am main-f"
+    " && git checkout -q x && sed 's/5/five/' f >f.t && mv f.t f && echo h >h && git add h && c -am x-f && git checkout -q main"
+    " && echo wt >>g && sed 's/3/three/' f >f.t && mv f.t f && git add f && sed 's/4/four/' f >f.t && mv f.t f")
+  %mf-d))
+(def %mf-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %mf-d (pair "diff" ops)))) (g (apply git-oracle-in (pair %mf-d (pair "diff" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(write (list (%mf-same? "--merge-base" "x") (%mf-same? "--cached" "--merge-base" "x") (%mf-same? "--merge-base" "--cached")
+             (%mf-same? "--merge-base" "main" "x") (%mf-same? "--merge-base" "x" "main") (%mf-same? "--merge-base" "--stat" "main" "x")
+             (%mf-same? "--merge-base" "--name-status" "x") (%mf-same? "--merge-base" "x" "--" "f") (%mf-same? "--merge-base" "main" "main")))
+```
+---
+    (#t #t #t #t #t #t #t #t #t)
+
+### refused: a range, several merge bases or none, a tree, a blob, three revisions, none without --cached
+
+```git
+(def %mf-d (let ((t (File temp "/tmp/x-git-mf-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && export GIT_AUTHOR_NAME=A GIT_AUTHOR_EMAIL=a@b.c GIT_COMMITTER_NAME=A GIT_COMMITTER_EMAIL=a@b.c && git init -q -b main ."
+    " && n=0 && t() { n=$((n+1)); export GIT_COMMITTER_DATE=\"@$((1767225600+n)) +0000\" GIT_AUTHOR_DATE=\"@$((1767225600+n)) +0000\"; }"
+    " && c() { t; git commit -q \"$@\"; }"
+    " && printf '1\\n2\\n3\\n' >f && git add f && c -m one && git branch x"
+    " && echo m >m && git add m && c -m main-m && git checkout -q x && echo x >y && git add y && c -m x-y"
+    " && git checkout -q -b p main && t && git merge -q --no-ff x -m pm"
+    " && git checkout -q -b q x && t && git merge -q --no-ff main -m qm"
+    " && git checkout -q --orphan lone && git rm -q -r -f . && echo z >z && git add z && c -m lone && git checkout -q main")
+  %mf-d))
+(def %mf-same? (fn (_ . ops) (let ((x (apply git-text-in (pair %mf-d (pair "diff" ops)))) (g (apply git-oracle-in (pair %mf-d (pair "diff" ops))))) (do (Heap collect) (if (equal? x g) #t (list x g))))))
+; git's usage is its own text: the statuses and the first lines are what is compared
+(def %mf-head (fn (_ . ops) (let ((x (apply git-text-in (pair %mf-d (pair "diff" ops)))) (g (apply git-oracle-in (pair %mf-d (pair "diff" ops)))))
+  (do (Heap collect) (let ((h (fn (_ r) (pair (first r) (first (Str8 split "\n" (rest r))))))) (if (equal? (h x) (h g)) (first x) (list x g)))))))
+(def %mf-status (fn (_ . ops) (let ((x (apply git-text-in (pair %mf-d (pair "diff" ops)))) (g (apply git-oracle-in (pair %mf-d (pair "diff" ops))))) (do (Heap collect) (list (first x) (first g))))))
+(write (list (%mf-same? "--merge-base" "main...x") (%mf-same? "--merge-base" "main..x") (%mf-same? "--merge-base" "p" "q")
+             (%mf-same? "--merge-base" "lone") (%mf-same? "--merge-base" "main" "lone") (%mf-same? "--merge-base" "x^{tree}" "main")
+             (%mf-same? "--merge-base" "nope")
+             (%mf-head "--merge-base") (%mf-head "--merge-base" "--" "f")
+             (%mf-status "--merge-base" "main" "x" "HEAD") (%mf-status "--merge-base" "HEAD:f" "x") (%mf-status "--merge-base" "x" "HEAD:f")
+             (%mf-status "--cached" "--merge-base" "main" "x")))
+```
+---
+    (#t #t #t #t #t #t #t 129 129 (129 129) (129 129) (129 129) (129 129))

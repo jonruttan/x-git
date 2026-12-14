@@ -130,7 +130,7 @@ The detail of each command:
   a cherry-pick, a cherry-pick by the picked commit's author
 - status tells of a revert or a cherry-pick in progress, a sequence of
   them too, as git does
-- `diff [--cached] [--stat] [--numstat] [--raw] [--name-only | --name-status] [<revision> [<revision>] | <A>..<B> | <A>...<B>] [--] [<path>...]`:
+- `diff [--cached] [--merge-base] [--stat] [--numstat] [--raw] [--name-only | --name-status] [<revision> [<revision>] | <A>..<B> | <A>...<B>] [--] [<path>...]`:
   git's unified form, hunks with three lines of context headed by the
   line git's default takes for a function; the edit script as git's
   xdiff makes it (Myers, its cut-offs for an expensive comparison, and
@@ -154,7 +154,10 @@ The detail of each command:
   them, one that is neither a revision nor a path in the working tree
   refused in its words; `A...B` the merge base of A and B against B, an
   end left empty HEAD, of several bases the newest with git's warning,
-  refused with none, or beside another revision or `--cached`
+  refused with none, or beside another revision or `--cached`;
+  `--merge-base` from the merge base of a revision and HEAD to the
+  working directory or, `--cached`, the index, or of two revisions to the
+  second, refused unless there is just one merge base, and with a range
 - `init [-b <branch>] [<directory>]`, the first branch `init.defaultBranch`
   when no `-b` is given (the hints git prints for an unnamed first branch
   are not printed), `branch [-d] [<branch> [<start>]]`,
