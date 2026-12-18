@@ -161,10 +161,11 @@
 ; --- add ---
 
 (def git-add-options
-  (Opts declare "git add" "[-A | --all] [-f | --force] [--] <pathspec>..." ()
+  (Opts declare "git add" "[-n | --dry-run] [-A | --all] [-f | --force] [--] <pathspec>..." ()
     (list
       (Opts flag "-A" "--all" "Stage every change in the working tree: additions, modifications, removals")
-      (Opts flag "-f" "--force" "Add a path .gitignore says to leave"))))
+      (Opts flag "-f" "--force" "Add a path .gitignore says to leave")
+      (Opts flag "-n" "--dry-run" "Show what would be added or removed, and stage nothing"))))
 
 ; What git says of a path named outright that .gitignore covers.
 (def %ignored-refusal
@@ -175,6 +176,30 @@
         "hint: Use -f if you really want to add them.\n"
         "hint: Disable this message with \"git config set advice.addIgnoredFile false\"\n")
       1)))
+
+; What --dry-run prints for the paths add would take, and stages nothing:
+; "remove" for a tracked path now gone, "add" for one new or changed in
+; its bytes or its mode, nothing for one that is the same.  The tracked
+; come first, then the new, each in the order of their names.
+(def %dry-lines
+  (fn (_ wd index paths)
+    (def entry (fn (_ p) (List find (fn (_ e) (str=? (first e) p)) index)))
+    (def line
+      (fn (_ p)
+        (let ((e (entry p)) (full (Str8 append wd "/" p)))
+          (match
+            ((not (git-work-exists? full)) (if (null? e) () (list (Str8 append "remove '" p "'\n"))))
+            ((null? e) (list (Str8 append "add '" p "'\n")))
+            ((not (= (%file-mode full) (first (rest e)))) (list (Str8 append "add '" p "'\n")))
+            (#t
+              (let ((f (git-work-read full)))
+                (if (str=? (git-hash "blob" (first f) 0 (rest f)) (first (rest (rest e)))) ()
+                  (list (Str8 append "add '" p "'\n")))))))))
+    (def sorted (List sort (fn (_ a b) (Str8 <? a b)) paths))
+    (Str8 join ""
+      (List append
+        (List flat-map line (List filter (fn (_ p) (not (null? (entry p)))) sorted))
+        (List flat-map line (List filter (fn (_ p) (null? (entry p))) sorted))))))
 
 (def git-add
   (fn (_ wd gitdir ops)
@@ -190,13 +215,15 @@
             (do (def full (Str8 append wd "/" s))
                 (if (git-work-exists? full) (ignored? s (git-work-dir? full)) #f))))
         specs))
+    ; the specs left when those refused are set aside
+    (def given (List filter (fn (_ s) (not (List any? (fn (_ r) (str=? r s)) refused))) specs))
     (match
       ((Opts help? git-add-options ops) (list (lit out) (Opts usage git-add-options) 0))
       ((not (null? (Opts unknown o))) (git-unknown-option (Opts unknown o) (Opts usage git-add-options)))
       ((null? gitdir) (git-no-repo))
       ((and (null? specs) (not (Opts on? o "-A")))
-        (list (lit out) "Nothing specified, nothing added.\nhint: Maybe you wanted to say 'git add .'?\n" 0))
-      ((not (null? refused)) (%ignored-refusal refused))
+        (list (lit err) "Nothing specified, nothing added.\nhint: Maybe you wanted to say 'git add .'?\nhint: Disable this message with \"git config set advice.addEmptyPathspec false\"\n" 0))
+      ((and (not (null? refused)) (null? given)) (%ignored-refusal refused))
       (#t
         (let ((index (%read-entries gitdir)))
           (let ((tracked (List map (fn (_ e) (first e)) index)))
@@ -211,7 +238,7 @@
                              specs)))
               (if (not (null? missing))
                 (git-fatal (Str8 append "pathspec '" missing "' did not match any files"))
-                (let ((all? (or (Opts on? o "-A") (List any? (fn (_ s) (str=? s ".")) specs))))
+                (let ((all? (or (and (Opts on? o "-A") (null? specs)) (List any? (fn (_ s) (str=? s ".")) given))))
                   (let ((named
                           (if all?
                             (List append tracked (git-untracked-with wd tracked ignored?))
@@ -225,7 +252,7 @@
                                       (List append (%files-under full (Str8 append s "/") ignored?)
                                         (List filter (fn (_ t) (Str8 starts? (Str8 append s "/") t)) tracked)))
                                     (#t (list s)))))
-                              specs))))
+                              given))))
                     ; a path named twice is one; a directory listed as DIR/ by the
                     ; untracked walk is its files
                     (let ((paths (List flat-map
@@ -236,12 +263,17 @@
                                    ((fn (self ps acc) (if (null? ps) (List reverse acc)
                                                         (self (rest ps) (if (List any? (fn (_ a) (str=? a (first ps))) acc) acc (pair (first ps) acc)))))
                                     named ()))))
-                      (let ((kept (List filter (fn (_ e) (not (List any? (fn (_ p) (str=? p (first e))) paths))) index))
-                            (fresh (List flat-map
-                                     (fn (_ p) (if (git-work-exists? (Str8 append wd "/" p)) (list (%entry-for wd gitdir p)) ()))
-                                     paths)))
-                        (do (%index-write! gitdir (List append kept fresh))
-                            (list (lit out) "" 0))))))))))))))
+                      (let ((out
+                              (if (Opts on? o "-n")
+                                (%dry-lines wd index paths)
+                                (let ((kept (List filter (fn (_ e) (not (List any? (fn (_ p) (str=? p (first e))) paths))) index))
+                                      (fresh (List flat-map
+                                               (fn (_ p) (if (git-work-exists? (Str8 append wd "/" p)) (list (%entry-for wd gitdir p)) ()))
+                                               paths)))
+                                  (do (%index-write! gitdir (List append kept fresh)) "")))))
+                        ; a path .gitignore covers is refused, and the rest added all the same
+                        (if (null? refused) (list (lit out) out 0)
+                          (List append (%ignored-refusal refused) (list out)))))))))))))))
 
 ; --- commit ---
 
