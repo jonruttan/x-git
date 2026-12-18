@@ -146,6 +146,28 @@ not compared with the oracle, whose version varies by runner.
 ---
     ((#t (1 . "The following paths are ignored by one of your .gitignore files:\na.log\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"\n") #t #t) (#t (0 . "") #t #t) (#t (0 . "") #t #t) (#t (0 . "") #t #t))
 
+### add -n prints what add would stage and stages nothing; an ignored path beside others is refused and the rest taken; -A keeps to its pathspecs
+
+```git
+(def %pt-dr (Str8 append %pt-ig " && printf more >> f.txt && rm k.txt && chmod +x sub/g && printf n > new.txt && printf p > sub/p"))
+; #t when x-git and git say the same and leave the same behind, else what differs
+(def %pt-dry
+  (fn (_ . ops)
+    (let ((r (apply %pt-twin (pair %pt-dr ops))))
+      (do (Heap collect) (if (and (first r) (first (rest (rest r))) (first (rest (rest (rest r))))) #t r)))))
+(write (list (%pt-dry "add" "-n" ".")
+             (%pt-dry "add" "--dry-run" "sub")
+             (%pt-dry "add" "-n" "-A")
+             (%pt-dry "add" "-n" "sub/deep/h")
+             (%pt-dry "add" "-n" "f.txt" "a.log")
+             (%pt-dry "add" "f.txt" "a.log")
+             (%pt-dry "add" "-A" "sub")
+             (%pt-dry "add" "-n")
+             (first (rest (%pt-twin %pt-dr "add" "-n" "new.txt" "k.txt" "f.txt")))))
+```
+---
+    (#t #t #t #t #t #t #t #t (0 . "add 'f.txt'\nremove 'k.txt'\nadd 'new.txt'\n"))
+
 ### a directory ignored takes a tracked directory's untracked files with it
 
 ```git
