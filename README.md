@@ -160,7 +160,7 @@ The detail of each command:
   `--merge-base` from the merge base of a revision and HEAD to the
   working directory or, `--cached`, the index, or of two revisions to the
   second, refused unless there is just one merge base, and with a range
-- `init [-b <branch>] [<directory>]`, the first branch `init.defaultBranch`
+- `init [-q] [-b <branch>] [<directory>]`, the first branch `init.defaultBranch`
   when no `-b` is given (the hints git prints for an unnamed first branch
   are not printed), `branch [-d] [<branch> [<start>]]`, `branch (-l |
   --list) [<pattern>...]` the branches a glob takes (`*` across slashes),
@@ -188,7 +188,7 @@ The detail of each command:
   is git's smart http protocol, for ls-remote, clone, fetch and push;
   https checks the server's certificate unless `http.sslVerify` is false
   or `GIT_SSL_NO_VERIFY` is set
-- `clone <repository> [<directory>]` from a local path or a url: the
+- `clone [-q] <repository> [<directory>]` from a local path or a url: the
   objects copied, or brought as one pack over git's pack protocol from
   `git-upload-pack`; the source's branches as
   `refs/remotes/origin/*`, its tags, one local branch for its HEAD
