@@ -52,7 +52,7 @@ git status -s                             # -> D  a.txt
 
 | Command                            | Does                                  |
 |------------------------------------|---------------------------------------|
-| `init [-b BRANCH] [DIR]`           | a new repository                      |
+| `init [-q] [-b BRANCH] [DIR]`      | a new repository                      |
 | `status [-s]` `status --porcelain` | what has changed; `--ignored` too     |
 | `add PATH ...` `add -A`            | stage                                 |
 | `rm PATH` `mv OLD NEW`             | remove; rename, staged                |
@@ -143,7 +143,7 @@ git ls-remote . | cut -f2 | head -2       # -> HEAD
 
 | Form                               | Is                                    |
 |------------------------------------|---------------------------------------|
-| `clone REPOSITORY [DIR]`           | a copy, its branches as `origin/*`    |
+| `clone [-q] REPOSITORY [DIR]`      | a copy, its branches as `origin/*`    |
 | `fetch` `pull` `push`              | bring; bring and merge; send          |
 | `push --set-upstream origin BRANCH` | send, and remember where             |
 | `ls-remote REPOSITORY`             | a repository's refs                   |
@@ -160,7 +160,7 @@ git stash 2>&1    # -> git: 'stash' is not a git command. See 'git --help'.
 git rev-parse --verify HEAD 2>&1 | head -1 # -> error: unknown option `verify'
 git log --graph 2>&1 | head -1            # -> error: unknown option `graph'
 git commit --amend -m x 2>&1 | head -1    # -> error: unknown option `amend'
-git init -q ../other 2>&1 | head -1       # -> error: unknown switch `q'
+git init --bare ../other 2>&1 | head -1   # -> error: unknown option `bare'
 ```
 
 | Here                                        | In git                        |

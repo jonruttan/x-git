@@ -28,8 +28,9 @@
 ; --- init ---
 
 (def git-init-options
-  (Opts declare "git init" "[-b <branch>] [<directory>]" ()
+  (Opts declare "git init" "[-q | --quiet] [-b <branch>] [<directory>]" ()
     (list
+      (Opts flag "-q" "--quiet" "Print nothing but errors")
       (Opts arg "-b" "--initial-branch" "<branch>" "The name of the first branch; init.defaultBranch, else master, when not given"))))
 
 (def %mkdir-p
@@ -66,8 +67,8 @@
         (let ((dir (if (null? operands) wd
                      (if (Str8 starts? "/" (first operands)) (first operands) (Str8 append wd "/" (first operands))))))
           (let ((again? (git-init-layout! dir (Opts value o "-b" (or (git-config-value gitdir "init.defaultBranch") "master")))))
-            (list (lit out)
-              (Str8 append (if again? "Reinitialized existing" "Initialized empty") " Git repository in " dir "/.git/\n")
+            (list (lit out) (if (Opts on? o "-q") ""
+              (Str8 append (if again? "Reinitialized existing" "Initialized empty") " Git repository in " dir "/.git/\n"))
               0)))))))
 
 ; --- branch and tag ---

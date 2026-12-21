@@ -66,3 +66,29 @@ destination that exists and is not an empty directory.
 ```
 ---
     (('err "fatal: repository '/nosuchdir' does not exist\n" 128) 'err 128 #t #t)
+
+### -q and --quiet: nothing printed but an empty source's warning and the refusals; init -q too
+
+```git
+(def %cq-d (let ((t (File temp "/tmp/x-git-cq-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c" "cd \"$0\" && git init -q e && git init -q -b main s && git -C s -c user.email=a@b.c -c user.name=A commit -q --allow-empty -m x" %cq-d))
+; x-git makes x<n>, git g<n>: #t when they print and end the same and
+; git reads the same HEAD in each, else what each gave
+(def %cq-same?
+  (fn (_ n . ops)
+    (let ((x (apply git-text-in (pair %cq-d (List append ops (list (Str8 append "x" n))))))
+          (g (apply git-oracle-in (pair %cq-d (List append ops (list (Str8 append "g" n)))))))
+      (let ((hx (git-oracle-in (Str8 append %cq-d "/x" n) "rev-parse" "-q" "--verify" "HEAD"))
+            (hg (git-oracle-in (Str8 append %cq-d "/g" n) "rev-parse" "-q" "--verify" "HEAD")))
+        (do (Heap collect) (if (and (equal? x g) (equal? hx hg)) #t (list x g hx hg)))))))
+(write (list (%cq-same? "1" "clone" "-q" "s")
+             (%cq-same? "2" "clone" "--quiet" "s")
+             (%cq-same? "3" "clone" "-q" "e")
+             (%cq-same? "4" "clone" "-q" "nope")
+             (%cq-same? "5" "init" "-q")
+             (%cq-same? "5" "init" "--quiet")
+             (%cq-same? "6" "init" "-q" "-b" "dev")
+             (git-text-in %cq-d "clone" "-q" "e" "x7")))
+```
+---
+    (#t #t #t #t #t #t #t (0 . "warning: You appear to have cloned an empty repository.\n"))

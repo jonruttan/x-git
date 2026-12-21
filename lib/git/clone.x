@@ -62,7 +62,8 @@
       (File list-dir from))))
 
 (def git-clone-options
-  (Opts declare "git clone" "<repository> [<directory>]" () ()))
+  (Opts declare "git clone" "[-q | --quiet] <repository> [<directory>]" ()
+    (list (Opts flag "-q" "--quiet" "Print nothing but errors and warnings"))))
 
 (def %lookup
   (fn (_ name alist)
@@ -77,17 +78,21 @@
     (git-ref-log! g (Str8 append "refs/heads/" branch) () sha msg)
     (git-reflog-append! g "refs/remotes/origin/HEAD" () sha msg)))
 
+; The line a clone starts with, none with -q.
+(def %cloning
+  (fn (_ name quiet?) (if quiet? "" (Str8 append "Cloning into '" name "'...\n"))))
+
 ; The repository's layout and refs from what a service advertised, and
 ; its objects from the pack the service sends: every branch and tag
 ; wanted, nothing to say it has.  HEAD's branch is the symref the
 ; service names, else the first branch at HEAD's commit.
 (def %clone-wire!
-  (fn (_ url name dest)
+  (fn (_ url name dest quiet?)
     (def w (proto-connect url "upload-pack"))
     (def adv (proto-advertise w))
     (if (null? adv)
       (do (wire-close! w)
-          (list (lit err) (Str8 append "Cloning into '" name "'...\n" (proto-unreadable)) 128))
+          (list (lit err) (Str8 append (%cloning name quiet?) (proto-unreadable)) 128))
       (let ((refs (List filter (fn (_ e) (not (Str8 ends? "^{}" (first e)))) (first adv)))
             (caps (first (rest adv))))
         (let ((head (%lookup "HEAD" refs))
@@ -128,7 +133,7 @@
                           "[branch \"" branch "\"]\n\tremote = origin\n\tmerge = refs/heads/" branch "\n"))
                       (unless (null? sha) (git-checkout-new! dest g sha))
                       (list (lit err)
-                        (Str8 append "Cloning into '" name "'...\n"
+                        (Str8 append (%cloning name quiet?)
                           (if (null? refs) "warning: You appear to have cloned an empty repository.\n" ""))
                         0))))))))))
 
@@ -154,7 +159,7 @@
                 ((and (File exists? dest)
                       (or (not (eq? (File type dest) (lit dir))) (not (null? (File list-dir dest)))))
                   (git-fatal (Str8 append "destination path '" name "' already exists and is not an empty directory.")))
-                ((proto-url? src-arg) (%clone-wire! src-arg name dest))
+                ((proto-url? src-arg) (%clone-wire! src-arg name dest (Opts on? o "-q")))
                 (#t
                   (let ((head (Str8 trim (File read-all (Str8 append sgit "/HEAD")))))
                     (let ((branch (if (Str8 starts? "ref: refs/heads/" head) (Str8 sub 16 (int- (Str8 length head) 16) head) "master")))
@@ -184,7 +189,12 @@
                                       "[remote \"origin\"]\n\turl = " src "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
                                       "[branch \"" branch "\"]\n\tremote = origin\n\tmerge = refs/heads/" branch "\n"))
                                   (unless (null? sha) (git-checkout-new! dest g sha))
-                                  (list (lit err) (Str8 append "Cloning into '" name "'...\ndone.\n") 0))))))))))))))))
+                                  (list (lit err)
+                                    (Str8 append (%cloning name (Opts on? o "-q"))
+                                      (if (and (null? (git-refs-under sgit "refs/heads/")) (null? (git-refs-under sgit "refs/tags/")))
+                                        "warning: You appear to have cloned an empty repository.\n" "")
+                                      (if (Opts on? o "-q") "" "done.\n"))
+                                    0))))))))))))))))
 
 ; The .git a path names, for the modules that read another repository.
 (def git-source-gitdir (fn (_ path) (%source-gitdir path)))
