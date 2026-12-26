@@ -117,6 +117,39 @@ repository of its own.
 ---
     ((#t #t #t #t #t) #t #t #t (#t #t))
 
+### status words a detached HEAD as branch does: at a tag, a remote branch, a full ref, a commit; from one after a commit; on no branch with no checkout logged
+
+```git
+(def %sd-d (let ((t (File temp "/tmp/x-git-sd-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t))))
+(Proc run! (list "/bin/sh" "-c"
+  (Str8 append "cd \"$0\" && git init -q -b main . && git config user.email a@b.c && git config user.name A"
+    " && echo a >a && git add a && git commit -q -m one && git commit -q --allow-empty -m two"
+    " && git update-ref refs/tags/v1 HEAD~1 && git update-ref refs/remotes/origin/main HEAD~1")
+  %sd-d))
+(def %sd-sh (fn (_ cmd) (Proc run! (list "/bin/sh" "-c" (Str8 append "cd \"$0\" && " cmd) %sd-d))))
+; #t when x-git's status and git's are the same, else both
+(def %sd-same?
+  (fn (_)
+    (let ((x (git-text-in %sd-d "status")) (g (git-oracle-in %sd-d "status")))
+      (do (Heap collect) (if (equal? x g) #t (list x g))))))
+(def %sd-first (fn (_) (first (Str8 split "\n" (rest (git-text-in %sd-d "status"))))))
+(%sd-sh "git checkout -q v1")
+(def %sd-tag (list (%sd-same?) (%sd-first)))
+(%sd-sh "git commit -q --allow-empty -m three")
+(def %sd-from (list (%sd-same?) (%sd-first)))
+(%sd-sh "git checkout -q main && git checkout -q origin/main")
+(def %sd-remote (%sd-same?))
+(%sd-sh "git checkout -q main && git checkout -q refs/heads/main")
+(def %sd-ref (list (%sd-same?) (%sd-first)))
+(%sd-sh "git checkout -q main && git checkout -q HEAD~1 && echo b >a")
+(def %sd-commit (%sd-same?))
+(%sd-sh "git checkout -q a && git checkout -q main && h=$(git rev-parse HEAD) && rm .git/logs/HEAD && echo $h >.git/HEAD")
+(def %sd-none (list (%sd-same?) (%sd-first)))
+(write (list %sd-tag %sd-from %sd-remote %sd-ref %sd-commit %sd-none))
+```
+---
+    ((#t "HEAD detached at v1") (#t "HEAD detached from v1") #t (#t "HEAD detached at refs/heads/main") #t (#t "Not currently on any branch."))
+
 ## tag
 
 ### the list, a tag made at a revision and seen by git, a tag deleted

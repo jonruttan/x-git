@@ -582,6 +582,34 @@
     (def c (%peel-tags gitdir (git-rev-parse gitdir rev)))
     (if (and (not (null? c)) (str=? (%type-of gitdir c) "commit")) c ())))
 
+; How a detached HEAD at sha is described, from the last checkout in
+; HEAD's log ("checkout: moving from A to B"): ("at" . B) while HEAD is
+; still where that checkout left it, ("from" . B) once it has moved; ()
+; when no checkout is logged.  B is named as git names it: a tag or a
+; remote-tracking branch shortly, another ref by its full name, else the
+; commit's seven digits.  branch and status both word it so.
+(def git-detached
+  (fn (_ gitdir sha)
+    (def moved
+      (List find (fn (_ e) (Str8 starts? "checkout: moving from " (first (rest (rest (rest e))))))
+        (git-reflog-entries gitdir "HEAD")))
+    (if (null? moved) ()
+      (let ((m (first (rest (rest (rest moved))))) (noid (first (rest moved))))
+        (let ((to (Str8 sub (int+ (Str8 index-of " to " m) 4) (int- (Str8 length m) (int+ (Str8 index-of " to " m) 4)) m)))
+          (let ((refs (List filter (fn (_ c) (not (null? (git-ref-read gitdir c))))
+                        (List append (if (Str8 starts? "refs/" to) (list to) ())
+                          (list (Str8 append "refs/" to) (Str8 append "refs/tags/" to)
+                                (Str8 append "refs/heads/" to) (Str8 append "refs/remotes/" to))))))
+            (let ((name
+                    (if (and (= (List length refs) 1) (str=? (or (git-commit-of gitdir (first refs)) "") noid))
+                      (let ((r (first refs)))
+                        (match
+                          ((Str8 starts? "refs/tags/" r) (Str8 sub 10 (int- (Str8 length r) 10) r))
+                          ((Str8 starts? "refs/remotes/" r) (Str8 sub 13 (int- (Str8 length r) 13) r))
+                          (#t r)))
+                      (Str8 sub 0 7 noid))))
+              (pair (if (str=? sha noid) "at" "from") name))))))))
+
 ; A commit's header lines, ((KEY . VALUE) ...), for the commands that
 ; print them; () for a name that is not a commit or tag.
 (def git-headers
@@ -596,4 +624,4 @@
     (def k (%count (Str8 sub 3 (int- (Str8 length spec) 4) spec)))
     (if (or (null? k) (not (Str8 ends? "}" spec)) (= k 0)) () (%previous-branch gitdir k))))
 
-(provide git/refs git-ref-read git-ref-names git-rev-warn! git-rev-warnings! git-rev-parse git-rev-path-missing git-rev-log-short git-rev-trouble git-log-ref git-previous-branch git-tree-of git-commit-of git-headers)
+(provide git/refs git-detached git-ref-read git-ref-names git-rev-warn! git-rev-warnings! git-rev-parse git-rev-path-missing git-rev-log-short git-rev-trouble git-log-ref git-previous-branch git-tree-of git-commit-of git-headers)

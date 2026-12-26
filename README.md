@@ -110,7 +110,7 @@ The detail of each command:
   asked, the ignored ones; a file's execute bit a change, as in `diff`,
   unless `core.fileMode` is false; git's hints left out when
   `advice.statusHints` is false; a path turned from a link to a file or
-  back a typechange (`T`)
+  back a typechange (`T`); a detached HEAD named as `branch` names it
 - `add [-n] [-A] [-f] <pathspec>...`: the blobs written, the index written
   (version 2); `-n` (`--dry-run`) prints what would be added or removed
   and stages nothing; an ignored path is refused and the rest still taken

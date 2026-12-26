@@ -20,7 +20,7 @@
 (import x/sys/file File)
 (import git/objects git-object-read git-tree-entries git-hash git-read-file)
 (import git/commands git-fatal git-no-repo git-unknown-option)
-(import git/refs git-ref-read git-tree-of git-rev-parse)
+(import git/refs git-ref-read git-tree-of git-rev-parse git-detached)
 (import git/ignore git-ignorer)
 (import git/quote git-quote-path git-quote-path-sp)
 (import git/config git-config-value)
@@ -320,7 +320,9 @@
     (def head (Str8 trim (File read-all (Str8 append gitdir "/HEAD"))))
     (if (Str8 starts? "ref: refs/heads/" head)
       (Str8 append "On branch " (Str8 sub 16 (int- (Str8 length head) 16) head) "\n")
-      (Str8 append "HEAD detached at " (Str8 sub 0 7 head) "\n"))))
+      (let ((d (git-detached gitdir head)))
+        (if (null? d) "Not currently on any branch.\n"
+          (Str8 append "HEAD detached " (first d) " " (rest d) "\n"))))))
 
 (def %code-word
   (fn (_ code)

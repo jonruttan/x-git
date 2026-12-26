@@ -18,9 +18,9 @@
 (import x/sys/posix Sys)
 (import git/objects git-write-file!)
 (import git/commands git-fatal git-no-repo git-unknown-option)
-(import git/refs git-ref-read git-ref-names git-rev-parse git-commit-of)
+(import git/refs git-ref-read git-ref-names git-rev-parse git-commit-of git-detached)
 (import git/config git-config-value)
-(import git/reflog git-reflog-append! git-reflog-delete! git-reflog-entries)
+(import git/reflog git-reflog-append! git-reflog-delete!)
 (import git/ignore git-glob?)
 
 (import x/core/doors int+ int-)
@@ -98,33 +98,12 @@
     (def head (Str8 trim (File read-all (Str8 append gitdir "/HEAD"))))
     (if (Str8 starts? "ref: refs/heads/" head) (Str8 sub 16 (int- (Str8 length head) 16) head) ())))
 
-; A detached HEAD as branch lists it, from the last checkout in HEAD's
-; log ("checkout: moving from A to B"): "(HEAD detached at B)" while
-; HEAD is still where that checkout left it, "from" once it has moved.
-; B is named as git names it: a tag or a remote-tracking branch shortly,
-; another ref by its full name, else the commit's seven digits.  "(no
-; branch)" when no checkout is logged.
+; A detached HEAD as branch lists it: "(HEAD detached at B)" or "from B",
+; as git-detached words it; "(no branch)" when no checkout is logged.
 (def %detached-line
   (fn (_ gitdir sha)
-    (def moved
-      (List find (fn (_ e) (Str8 starts? "checkout: moving from " (first (rest (rest (rest e))))))
-        (git-reflog-entries gitdir "HEAD")))
-    (if (null? moved) "(no branch)"
-      (let ((m (first (rest (rest (rest moved))))) (noid (first (rest moved))))
-        (let ((to (Str8 sub (int+ (Str8 index-of " to " m) 4) (int- (Str8 length m) (int+ (Str8 index-of " to " m) 4)) m)))
-          (let ((refs (List filter (fn (_ c) (not (null? (git-ref-read gitdir c))))
-                        (List append (if (Str8 starts? "refs/" to) (list to) ())
-                          (list (Str8 append "refs/" to) (Str8 append "refs/tags/" to)
-                                (Str8 append "refs/heads/" to) (Str8 append "refs/remotes/" to))))))
-            (let ((name
-                    (if (and (= (List length refs) 1) (str=? (or (git-commit-of gitdir (first refs)) "") noid))
-                      (let ((r (first refs)))
-                        (match
-                          ((Str8 starts? "refs/tags/" r) (Str8 sub 10 (int- (Str8 length r) 10) r))
-                          ((Str8 starts? "refs/remotes/" r) (Str8 sub 13 (int- (Str8 length r) 13) r))
-                          (#t r)))
-                      (Str8 sub 0 7 noid))))
-              (Str8 append "(HEAD detached " (if (str=? sha noid) "at " "from ") name ")"))))))))
+    (def d (git-detached gitdir sha))
+    (if (null? d) "(no branch)" (Str8 append "(HEAD detached " (first d) " " (rest d) ")"))))
 
 ; Does a --list pattern take the name?  A glob, `*` across slashes.
 (def %listed?
