@@ -114,7 +114,7 @@ The detail of each command:
 - `add [-n] [-A] [-f] <pathspec>...`: the blobs written, the index written
   (version 2); `-n` (`--dry-run`) prints what would be added or removed
   and stages nothing; an ignored path is refused and the rest still taken
-- `commit -m <message> [-a] [-q] [--no-edit]`: the trees from the index
+- `commit -m <message> [-a] [-q] [--amend] [--no-edit]`: the trees from the index
   (with `-a`, the index first takes each tracked file as the working tree
   has it -- changed, removed, its mode, a conflict resolved -- and is put
   back when nothing is committed; paths with `-a` are refused), the
@@ -129,7 +129,10 @@ The detail of each command:
   mode on a line of its own.  A merge in progress is concluded: its
   second parent from `MERGE_HEAD`, its message from `MERGE_MSG` when no
   `-m` is given; a path still in conflict refuses it.  So is a revert or
-  a cherry-pick, a cherry-pick by the picked commit's author
+  a cherry-pick, a cherry-pick by the picked commit's author.  `--amend`
+  replaces the last commit: its parents and its author kept, its message
+  from `-m` or, with `--no-edit`, its own; refused with nothing to amend,
+  in a merge or a cherry-pick, and when the commit would be left empty
 - status tells of a revert or a cherry-pick in progress, a sequence of
   them too, as git does
 - `diff [--cached] [--merge-base] [--stat] [--numstat] [--raw] [--name-only | --name-status] [<revision> [<revision>] | <A>..<B> | <A>...<B>] [--] [<path>...]`:

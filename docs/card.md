@@ -57,6 +57,7 @@ git status -s                             # -> D  a.txt
 | `add PATH ...` `add -A`            | stage                                 |
 | `rm PATH` `mv OLD NEW`             | remove; rename, staged                |
 | `commit -m MESSAGE` `commit -a -m MESSAGE` | commit; tracked files first |
+| `commit --amend -m MESSAGE` `--amend --no-edit` | the last commit replaced |
 | `restore PATH` `restore -S PATH`   | a file from the index; it from HEAD   |
 | `restore -s TREE PATH`             | from a commit or tree                 |
 | `reset [--soft` `--mixed` `--hard] [COMMIT]` | move the branch back        |
@@ -159,7 +160,7 @@ git init > /dev/null
 git stash 2>&1    # -> git: 'stash' is not a git command. See 'git --help'.
 git rev-parse --verify HEAD 2>&1 | head -1 # -> error: unknown option `verify'
 git log --graph 2>&1 | head -1            # -> error: unknown option `graph'
-git commit --amend -m x 2>&1 | head -1    # -> error: unknown option `amend'
+git commit -F msg.txt 2>&1 | head -1      # -> error: unknown switch `F'
 git init --bare ../other 2>&1 | head -1   # -> error: unknown option `bare'
 ```
 
