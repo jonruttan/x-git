@@ -128,6 +128,58 @@ cumulative down the cases.
 ---
     ((128 . "fatal: paths 'f.txt ...' with -a does not make sense\n") (" 3 files changed, 1 insertion(+), 2 deletions(-)" " mode change 100644 => 100755 deep/one" " delete mode 100644 deep/two" "") (0 . "?? u\n") #t 1)
 
+## amend
+
+### --amend replaces the last commit as git does: its parents and author kept, the message from -m or kept with --no-edit, -a, a root commit, a merge commit; refused with nothing to amend or in a merge; an amend that would empty the commit
+
+Twin repositories, x-git amending in one and git in the other, the
+user's and the system's config set aside and the dates fixed, so each
+step's output, the commit it leaves and HEAD's log are compared byte for
+byte.
+
+```git
+(def %am-env
+  (list (pair "GIT_CONFIG_GLOBAL" "/dev/null") (pair "GIT_CONFIG_NOSYSTEM" "1")
+        (pair "GIT_AUTHOR_NAME" "A") (pair "GIT_AUTHOR_EMAIL" "a@b.c") (pair "GIT_COMMITTER_NAME" "C") (pair "GIT_COMMITTER_EMAIL" "c@d.e")
+        (pair "GIT_AUTHOR_DATE" "1700000000 +0000") (pair "GIT_COMMITTER_DATE" "1700000500 +0000")))
+(def %am-was (List map (fn (_ e) (pair (first e) (Sys getenv (first e)))) %am-env))
+(List for-each (fn (_ e) (Sys setenv (first e) (rest e))) %am-env)
+(def %am-dir (fn (_) (let ((t (File temp "/tmp/x-git-am-"))) (do (File close (first t)) (File unlink (rest t)) (File mkdir (rest t)) (rest t)))))
+(def %am-sh (fn (_ d cmd) (Proc run! (list "/bin/sh" "-c" (Str8 append "cd \"$0\" && " cmd) d))))
+(def %am-x (%am-dir))
+(def %am-g (%am-dir))
+(List for-each (fn (_ d) (%am-sh d "git init -q -b main && echo a >f && git add f && git commit -qm one")) (list %am-x %am-g))
+; the setup run in both; then the command, x-git's and git's: #t when
+; they print and end the same and leave the same commit and log, else
+; what each printed
+(def %am
+  (fn (_ setup . ops)
+    (List for-each (fn (_ d) (%am-sh d setup)) (list %am-x %am-g))
+    (let ((x (apply git-text-in (pair %am-x (pair "commit" ops))))
+          (g (apply git-oracle-in (pair %am-g (pair "commit" ops)))))
+      (do (Heap collect)
+          (if (and (equal? x g)
+                   (equal? (git-oracle-in %am-x "cat-file" "-p" "HEAD") (git-oracle-in %am-g "cat-file" "-p" "HEAD"))
+                   (equal? (File read-all (Str8 append %am-x "/.git/logs/HEAD")) (File read-all (Str8 append %am-g "/.git/logs/HEAD"))))
+            #t (list x g))))))
+(def %am-root (%am "true" "--amend" "-m" "one2"))
+(def %am-msg (%am "echo b >g && git add g && git commit -qm two" "--amend" "-m" "two2"))
+(def %am-keep (%am "echo c >>g && git add g" "--amend" "--no-edit"))
+(def %am-all (%am "echo d >>g" "-a" "--amend" "-m" "two3"))
+(def %am-quiet (%am "true" "-q" "--amend" "-m" "two4"))
+(def %am-empty (%am "git rm -q g && touch u" "--amend" "-m" "e"))
+(def %am-merge
+  (%am "git reset -q HEAD && git checkout -q g && rm u && git checkout -q -b side HEAD~1 && echo s >s && git add s && git commit -qm side && git checkout -q main && git merge -q --no-ff -m merged side"
+       "--amend" "-m" "merged2"))
+(def %am-merging (%am "git reset -q --hard HEAD~1 && echo x >s && git add s && git commit -qm mainside && git merge side" "--amend" "-m" "m"))
+(def %am-none (let ((d (%am-dir))) (do (%am-sh d "git init -q") (git-text-in d "commit" "--amend" "-m" "x"))))
+(write (list %am-root %am-msg %am-keep %am-all %am-quiet %am-empty %am-merge %am-merging %am-none
+             (first (Str8 split "\n" (rest (git-oracle-in %am-x "log" "-1" "--format=%an %ad|%cn" "--date=raw" "main"))))))
+(List for-each (fn (_ e) (if (null? (rest e)) (Sys unsetenv (first e)) (Sys setenv (first e) (rest e)))) %am-was)
+```
+---
+    (#t #t #t #t #t #t #t #t (128 . "fatal: You have nothing to amend.\n") "A 1700000000 +0000|C")
+
 ## who
 
 ### the author and committer found as git finds them: <role>.name and .email, then user.*, then EMAIL

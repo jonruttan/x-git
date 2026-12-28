@@ -437,12 +437,35 @@
     (list was)))
 
 (def git-commit-options
-  (Opts declare "git commit" "-m <message> [-a] [-q] [--no-edit]" ()
+  (Opts declare "git commit" "-m <message> [-a] [-q] [--amend] [--no-edit]" ()
     (list
       (Opts flag "-a" "--all" "Stage every tracked file's change and removal first")
       (Opts arg "-m" "--message" "<message>" "The commit message")
       (Opts flag "-q" "--quiet" "Print nothing on success")
-      (Opts flag "--no-edit" "Take the message a merge in progress left, unedited"))))
+      (Opts flag "--amend" "Replace the last commit, its parents and author kept")
+      (Opts flag "--no-edit" "Take the message a merge in progress left, or with --amend the last commit's, unedited"))))
+
+; A commit's message as it was written: the text after its header.
+(def %message-of
+  (fn (_ gitdir sha)
+    (def text (git-object-text (git-object-read gitdir sha)))
+    (def i (Str8 index-of "\n\n" text))
+    (if (null? i) "" (Str8 sub (int+ i 2) (int- (Str8 length text) (int+ i 2)) text))))
+
+; What git says to an amend that would leave the commit empty: the notice
+; on stderr, and on stdout the status as against the commit's parent --
+; nothing staged -- its last line "No changes".
+(def %empty-amend
+  (fn (_ wd gitdir)
+    (def lists (git-status-lists wd gitdir))
+    (def report (git-long-status gitdir (pair () (rest lists))))
+    (def cut (Str8 last-index-of "\n" (Str8 sub 0 (int- (Str8 length report) 1) report)))
+    (list (lit err)
+      (Str8 append "You asked to amend the most recent commit, but doing so would make\n"
+        "it empty. You can repeat your command with --allow-empty, or you can\n"
+        "remove the commit entirely with \"git reset HEAD^\".\n")
+      1
+      (Str8 append (if (null? cut) "" (Str8 sub 0 (int+ cut 1) report)) "No changes\n"))))
 
 (def %unmerged-refusal
   (fn (_ paths)
@@ -461,9 +484,15 @@
     (def merge-msg-path (if (null? gitdir) () (Str8 append gitdir "/MERGE_MSG")))
     ; a cherry-pick in progress concludes with the picked commit's author
     (def picking (if (null? gitdir) () (git-picking gitdir)))
+    ; --amend replaces HEAD's commit: the one replaced, ()
+    ; when there is none to replace
+    (def amend? (Opts on? o "--amend"))
+    (def amending (if (or (null? gitdir) (not amend?)) () (git-commit-of gitdir "HEAD")))
     ; a merge in progress concludes with the message it left, as --no-edit
-    ; takes it; a revert's or a cherry-pick's, its comment lines taken out
+    ; takes it; a revert's or a cherry-pick's, its comment lines taken out;
+    ; an amend with --no-edit keeps the message it had
     (def msg (or (Opts value o "-m" ())
+                 (if (and (not (null? amending)) (Opts on? o "--no-edit")) (%message-of gitdir amending) ())
                  (if (and (not (null? merging)) (File exists? merge-msg-path)) (File read-all merge-msg-path) ())
                  (if (and (not (null? gitdir))
                           (or (not (null? picking)) (File exists? (Str8 append gitdir "/REVERT_HEAD")))
@@ -487,49 +516,63 @@
       ((Opts help? git-commit-options ops) (list (lit out) (Opts usage git-commit-options) 0))
       ((not (null? (Opts unknown o))) (git-unknown-option (Opts unknown o) (Opts usage git-commit-options)))
       ((null? gitdir) (git-no-repo))
+      ((and amend? (null? amending)) (git-fatal "You have nothing to amend."))
+      ((and amend? (not (null? merging))) (git-fatal "You are in the middle of a merge -- cannot amend."))
+      ((and amend? (not (null? picking))) (git-fatal "You are in the middle of a cherry-pick -- cannot amend."))
       ((and all? (not (null? (Opts operands o))))
         (git-fatal (Str8 append "paths '" (first (Opts operands o)) " ...' with -a does not make sense")))
       ((not (null? unmerged)) (%unmerged-refusal unmerged))
       ((null? msg) (git-fatal "no message given: this git takes -m <message>"))
       ((not (null? refusal)) refusal)
       (#t
-        (let ((parent (git-commit-of gitdir "HEAD"))
+        (let ((was (git-commit-of gitdir "HEAD"))
+              ; an amend's parents are those of the commit it replaces
+              (parents (if amend?
+                         (List map (fn (_ kv) (rest kv))
+                           (List filter (fn (_ kv) (str=? (first kv) "parent")) (git-headers gitdir amending)))
+                         (let ((p (git-commit-of gitdir "HEAD"))) (List append (if (null? p) () (list p)) merging))))
               (head (Str8 trim (File read-all (Str8 append gitdir "/HEAD"))))
               (index-path (Str8 append gitdir "/index"))
               ; with -a's changes, the index written; what it was, for
               ; nothing to commit to put back
               (saved (if (and all? (rest staged)) (%index-swap! gitdir entries) ())))
           (let ((tree (%write-tree! gitdir entries ""))
-                (parent-tree (if (null? parent) () (git-tree-of gitdir parent))))
-            ; a merge commit may record the tree it had; any other must change it
-            (if (and (null? merging) (not (null? parent-tree)) (str=? tree parent-tree))
-              (let ((report (git-long-status gitdir (git-status-lists wd gitdir))))
+                (parent (if (null? parents) () (first parents))))
+           (let ((parent-tree (if (null? parent) () (git-tree-of gitdir parent))))
+            ; a merge commit may record the tree it had; any other must
+            ; change it -- an amend of a root commit, from the empty tree
+            (if (and (null? merging) (< (List length parents) 2)
+                     (str=? tree (or parent-tree (if amend? "4b825dc642cb6eb9a060e54bf8d69288fbee4904" ""))))
+              (let ((report (if amend? (%empty-amend wd gitdir) (list (lit out) (git-long-status gitdir (git-status-lists wd gitdir)) 1))))
                 (do (when (and all? (rest staged))
                       (if (null? (first saved)) (File unlink index-path) (git-write-file! index-path (first (first saved)) (rest (first saved)))))
-                    (list (lit out) report 1)))
-              (let ((sha (git-commit-write-by! gitdir tree (List append (if (null? parent) () (list parent)) merging) msg
-                           (if (null? picking) ()
-                             (rest (List find (fn (_ kv) (str=? (first kv) "author")) (git-headers gitdir picking))))))
+                    report))
+              (let ((sha (git-commit-write-by! gitdir tree parents msg
+                           (match
+                             (amend? (rest (List find (fn (_ kv) (str=? (first kv) "author")) (git-headers gitdir amending))))
+                             ((null? picking) ())
+                             (#t (rest (List find (fn (_ kv) (str=? (first kv) "author")) (git-headers gitdir picking)))))))
                     (branch (if (Str8 starts? "ref: refs/heads/" head) (Str8 sub 16 (int- (Str8 length head) 16) head) ())))
                 (do (def ref-path (if (null? branch) (Str8 append gitdir "/HEAD") (Str8 append gitdir "/" (Str8 sub 5 (int- (Str8 length head) 5) head))))
                     ; replaced, not rewritten: the file before it may be read-only
                     (when (File exists? ref-path) (File unlink ref-path))
                     (git-write-file! ref-path (Str8 append sha "\n") 41)
-                    (git-ref-log! gitdir (if (null? branch) "HEAD" (Str8 append "refs/heads/" branch)) parent sha
+                    (git-ref-log! gitdir (if (null? branch) "HEAD" (Str8 append "refs/heads/" branch)) was sha
                       (Str8 append (or (Sys getenv "GIT_REFLOG_ACTION")
-                                       (match ((null? parent) "commit (initial)") ((not (null? merging)) "commit (merge)")
+                                       (match (amend? "commit (amend)") ((null? was) "commit (initial)") ((not (null? merging)) "commit (merge)")
                                               ((not (null? picking)) "commit (cherry-pick)") (#t "commit")))
                         ": " (first (Str8 split "\n" msg))))
                     (git-merge-state-clear! gitdir)
                     (if (Opts on? o "-q") (list (lit out) "" 0)
                       (list (lit out)
                         (Str8 append
-                          "[" (if (null? branch) "detached HEAD" branch) (if (null? parent) " (root-commit) " " ") (Str8 sub 0 7 sha) "] "
+                          "[" (if (null? branch) "detached HEAD" branch) (if (null? was) " (root-commit) " " ") (Str8 sub 0 7 sha) "] "
                           (first (Str8 split "\n" msg)) "\n"
-                          (git-commit-report-idents gitdir sha (not (null? picking)))
+                          ; an amend's report is dated, as a pick's is
+                          (git-commit-report-idents gitdir sha (or amend? (not (null? picking))))
                           ; a merge commit's line says what it is and nothing more
-                          (if (null? merging) (git-commit-summary gitdir parent-tree tree) ""))
-                        0)))))))))))
+                          (if (< (List length parents) 2) (git-commit-summary gitdir parent-tree tree) ""))
+                        0))))))))))))
 
 ; The index written from entries (PATH MODE-NUMBER SHA SIZE MTIME), for
 ; checkout, which sets it to a tree.
