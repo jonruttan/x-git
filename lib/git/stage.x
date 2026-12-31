@@ -158,14 +158,48 @@
             (#t (list path)))))
       (File list-dir dir))))
 
+; The index as commit -a and add -u take it: each tracked path once, as
+; the working tree has it -- the entry kept when the file's mode and
+; content are what it records, a fresh one (its blob written) when they
+; changed or the path was in conflict, none when the file is gone or a
+; directory is in its place.  A link is read as itself, its text and mode
+; 120000; a submodule is kept as it is.  Answers (ENTRIES . CHANGED?).
+(def %entries-all
+  (fn (_ wd gitdir entries)
+    ((fn (self es acc changed?)
+       (match
+         ((null? es) (pair (List reverse acc) changed?))
+         ; a conflict's later stages: the path is done
+         ((and (not (null? acc)) (str=? (first (first es)) (first (first acc))))
+           (self (rest es) acc changed?))
+         (#t
+           (let ((e (first es)) (full (Str8 append wd "/" (first (first es)))))
+             (match
+               ((= (first (rest e)) 57344) (self (rest es) (pair e acc) changed?))
+               ((or (not (git-work-exists? full)) (git-work-dir? full)) (self (rest es) acc #t))
+               (#t
+                 (let ((st (git-work-stat full)) (f (git-work-read full)))
+                   (if (and (= (%entry-stage e) 0) (= (%file-mode full) (first (rest e)))
+                            (str=? (git-hash "blob" (first f) 0 (rest f)) (first (rest (rest e)))))
+                     (self (rest es) (pair e acc) changed?)
+                     (self (rest es)
+                       (pair (list (first e) (%file-mode full) (git-object-write! gitdir "blob" (first f) 0 (rest f))
+                                   (rest f) (Assoc get (lit mtime) st))
+                             acc)
+                       #t)))))))))
+     (List sort (fn (_ a b) (if (str=? (first a) (first b)) (< (%entry-stage a) (%entry-stage b)) (Str8 <? (first a) (first b))))
+       entries)
+     () #f)))
+
 ; --- add ---
 
 (def git-add-options
-  (Opts declare "git add" "[-n | --dry-run] [-A | --all] [-f | --force] [--] <pathspec>..." ()
+  (Opts declare "git add" "[-n | --dry-run] [-A | --all | -u | --update] [-f | --force] [--] <pathspec>..." ()
     (list
       (Opts flag "-A" "--all" "Stage every change in the working tree: additions, modifications, removals")
       (Opts flag "-f" "--force" "Add a path .gitignore says to leave")
-      (Opts flag "-n" "--dry-run" "Show what would be added or removed, and stage nothing"))))
+      (Opts flag "-n" "--dry-run" "Show what would be added or removed, and stage nothing")
+      (Opts flag "-u" "--update" "Stage the changes and removals of tracked files, and nothing untracked"))))
 
 ; What git says of a path named outright that .gitignore covers.
 (def %ignored-refusal
@@ -179,8 +213,9 @@
 
 ; What --dry-run prints for the paths add would take, and stages nothing:
 ; "remove" for a tracked path now gone, "add" for one new or changed in
-; its bytes or its mode, nothing for one that is the same.  The tracked
-; come first, then the new, each in the order of their names.
+; its bytes or its mode or in conflict, nothing for one that is the same
+; or a submodule.  The tracked come first, then the new, each in the order
+; of their names.
 (def %dry-lines
   (fn (_ wd index paths)
     (def entry (fn (_ p) (List find (fn (_ e) (str=? (first e) p)) index)))
@@ -188,9 +223,11 @@
       (fn (_ p)
         (let ((e (entry p)) (full (Str8 append wd "/" p)))
           (match
-            ((not (git-work-exists? full)) (if (null? e) () (list (Str8 append "remove '" p "'\n"))))
+            ((and (not (null? e)) (= (first (rest e)) 57344)) ())
+            ((or (not (git-work-exists? full)) (and (not (null? e)) (git-work-dir? full)))
+              (if (null? e) () (list (Str8 append "remove '" p "'\n"))))
             ((null? e) (list (Str8 append "add '" p "'\n")))
-            ((not (= (%file-mode full) (first (rest e)))) (list (Str8 append "add '" p "'\n")))
+            ((or (> (%entry-stage e) 0) (not (= (%file-mode full) (first (rest e))))) (list (Str8 append "add '" p "'\n")))
             (#t
               (let ((f (git-work-read full)))
                 (if (str=? (git-hash "blob" (first f) 0 (rest f)) (first (rest (rest e)))) ()
@@ -200,6 +237,41 @@
       (List append
         (List flat-map line (List filter (fn (_ p) (not (null? (entry p)))) sorted))
         (List flat-map line (List filter (fn (_ p) (null? (entry p))) sorted))))))
+
+; add -u: each tracked path the pathspecs take -- every one, when none is
+; given -- staged as the working tree has it, the untracked left alone.
+; A pathspec that is nowhere is refused, then those that are there but
+; name nothing tracked, each on its line as it was given.
+(def %add-update
+  (fn (_ wd gitdir words dry?)
+    (def index (%read-entries gitdir))
+    (def takes?
+      (fn (_ word path)
+        (let ((s (git-strip-slash word)))
+          (or (str=? s ".") (str=? path s) (Str8 starts? (Str8 append s "/") path)))))
+    (def unknown
+      (List filter (fn (_ w) (not (List any? (fn (_ e) (takes? w (first e))) index))) words))
+    (def missing
+      (List find (fn (_ w) (not (git-work-exists? (Str8 append wd "/" (git-strip-slash w))))) unknown))
+    (def taken? (fn (_ e) (or (null? words) (List any? (fn (_ w) (takes? w (first e))) words))))
+    (def taken (List filter taken? index))
+    (match
+      ((not (null? missing)) (git-fatal (Str8 append "pathspec '" missing "' did not match any files")))
+      ((not (null? unknown))
+        (list (lit err)
+          (Str8 join "" (List map (fn (_ w) (Str8 append "error: pathspec '" w "' did not match any file(s) known to git\n")) unknown))
+          128))
+      (dry?
+        ; a path in conflict has an entry for each stage: named once
+        (list (lit out)
+          (%dry-lines wd index
+            (List reverse
+              (List fold (fn (_ acc e) (if (and (not (null? acc)) (str=? (first acc) (first e))) acc (pair (first e) acc))) () taken)))
+          0))
+      (#t
+        (do (%index-write! gitdir
+              (List append (List filter (fn (_ e) (not (taken? e))) index) (first (%entries-all wd gitdir taken))))
+            (list (lit out) "" 0))))))
 
 (def git-add
   (fn (_ wd gitdir ops)
@@ -221,6 +293,8 @@
       ((Opts help? git-add-options ops) (list (lit out) (Opts usage git-add-options) 0))
       ((not (null? (Opts unknown o))) (git-unknown-option (Opts unknown o) (Opts usage git-add-options)))
       ((null? gitdir) (git-no-repo))
+      ((and (Opts on? o "-A") (Opts on? o "-u")) (git-fatal "options '-A' and '-u' cannot be used together"))
+      ((Opts on? o "-u") (%add-update wd gitdir (Opts operands o) (Opts on? o "-n")))
       ((and (null? specs) (not (Opts on? o "-A")))
         (list (lit err) "Nothing specified, nothing added.\nhint: Maybe you wanted to say 'git add .'?\nhint: Disable this message with \"git config set advice.addEmptyPathspec false\"\n" 0))
       ((and (not (null? refused)) (null? given)) (%ignored-refusal refused))
@@ -250,7 +324,8 @@
                                       (List filter (fn (_ t) (or (str=? t s) (Str8 starts? (Str8 append s "/") t))) tracked))
                                     ((git-work-dir? full)
                                       (List append (%files-under full (Str8 append s "/") ignored?)
-                                        (List filter (fn (_ t) (Str8 starts? (Str8 append s "/") t)) tracked)))
+                                        ; s itself when the directory has taken a tracked file's place
+                                        (List filter (fn (_ t) (or (str=? t s) (Str8 starts? (Str8 append s "/") t))) tracked)))
                                     (#t (list s)))))
                               given))))
                     ; a path named twice is one; a directory listed as DIR/ by the
@@ -266,9 +341,16 @@
                       (let ((out
                               (if (Opts on? o "-n")
                                 (%dry-lines wd index paths)
-                                (let ((kept (List filter (fn (_ e) (not (List any? (fn (_ p) (str=? p (first e))) paths))) index))
+                                ; a submodule still there is kept as it is
+                                (let ((kept (List filter
+                                              (fn (_ e)
+                                                (or (and (= (first (rest e)) 57344) (git-work-dir? (Str8 append wd "/" (first e))))
+                                                    (not (List any? (fn (_ p) (str=? p (first e))) paths))))
+                                              index))
                                       (fresh (List flat-map
-                                               (fn (_ p) (if (git-work-exists? (Str8 append wd "/" p)) (list (%entry-for wd gitdir p)) ()))
+                                               (fn (_ p)
+                                                 (let ((full (Str8 append wd "/" p)))
+                                                   (if (and (git-work-exists? full) (not (git-work-dir? full))) (list (%entry-for wd gitdir p)) ())))
                                                paths)))
                                   (do (%index-write! gitdir (List append kept fresh)) "")))))
                         ; a path .gitignore covers is refused, and the rest added all the same
@@ -393,39 +475,6 @@
       ((fn (self ls) (if (and (not (null? ls)) (= (Str8 length (Str8 trim (List last ls))) 0)) (self (List take (int- (List length ls) 1) ls)) ls))
        kept))
     (if (null? trimmed) "" (Str8 append (Str8 join "\n" trimmed) "\n"))))
-
-; commit -a's index: each tracked path once, as the working tree has it --
-; the entry kept when the file's mode and content are what it records, a
-; fresh one (its blob written) when they changed or the path was in
-; conflict, none when the file is gone.  A link is read as itself, its
-; text and mode 120000; a submodule is kept as it is.  Answers (ENTRIES
-; . CHANGED?).
-(def %entries-all
-  (fn (_ wd gitdir entries)
-    ((fn (self es acc changed?)
-       (match
-         ((null? es) (pair (List reverse acc) changed?))
-         ; a conflict's later stages: the path is done
-         ((and (not (null? acc)) (str=? (first (first es)) (first (first acc))))
-           (self (rest es) acc changed?))
-         (#t
-           (let ((e (first es)) (full (Str8 append wd "/" (first (first es)))))
-             (match
-               ((= (first (rest e)) 57344) (self (rest es) (pair e acc) changed?))
-               ((or (not (git-work-exists? full)) (git-work-dir? full)) (self (rest es) acc #t))
-               (#t
-                 (let ((st (git-work-stat full)) (f (git-work-read full)))
-                   (if (and (= (%entry-stage e) 0) (= (%file-mode full) (first (rest e)))
-                            (str=? (git-hash "blob" (first f) 0 (rest f)) (first (rest (rest e)))))
-                     (self (rest es) (pair e acc) changed?)
-                     (self (rest es)
-                       (pair (list (first e) (%file-mode full) (git-object-write! gitdir "blob" (first f) 0 (rest f))
-                                   (rest f) (Assoc get (lit mtime) st))
-                             acc)
-                       #t)))))))))
-     (List sort (fn (_ a b) (if (str=? (first a) (first b)) (< (%entry-stage a) (%entry-stage b)) (Str8 <? (first a) (first b))))
-       entries)
-     () #f)))
 
 ; The index replaced by entries; answers (WAS) -- WAS the old file's
 ; (REGION . N), or () when there was none.

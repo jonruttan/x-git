@@ -54,7 +54,7 @@ git status -s                             # -> D  a.txt
 |------------------------------------|---------------------------------------|
 | `init [-q] [-b BRANCH] [DIR]`      | a new repository                      |
 | `status [-s]` `status --porcelain` | what has changed; `--ignored` too     |
-| `add PATH ...` `add -A`            | stage                                 |
+| `add PATH ...` `add -A` `add -u`   | stage; `-u` tracked files only        |
 | `rm PATH` `mv OLD NEW`             | remove; rename, staged                |
 | `commit -m MESSAGE` `commit -a -m MESSAGE` | commit; tracked files first |
 | `commit --amend -m MESSAGE` `--amend --no-edit` | the last commit replaced |

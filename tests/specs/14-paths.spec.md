@@ -168,6 +168,29 @@ not compared with the oracle, whose version varies by runner.
 ---
     (#t #t #t #t #t #t #t #t (0 . "add 'f.txt'\nremove 'k.txt'\nadd 'new.txt'\n"))
 
+### add -u stages the changes and removals of tracked files and nothing untracked: whole, by pathspec, with -n, a conflict, a file now a directory; the refusals
+
+```git
+(def %pt-whole (list (%pt-dry "add" "-u")
+             (%pt-dry "add" "--update" "sub")
+             (%pt-dry "add" "-n" "-u")
+             (%pt-dry "add" "-u" "k.txt" "sub/deep")
+             (%pt-dry "add" "-u" "new.txt" "f.txt" "sub/p")
+             (%pt-dry "add" "-u" "new.txt" "nope")
+             ; the runners' git words this one differently: ours is checked as text
+             (rest (%pt-twin %pt-dr "add" "-u" "-A"))
+             (first (rest (%pt-twin %pt-dr "add" "-u" "a.log")))))
+; one file in conflict, another whose place a directory has taken
+(def %pt-dr (Str8 append %pt-base
+  " && git checkout -q -b s && printf s > f.txt && " %pt-git " commit -qam s && git checkout -q main && printf m > f.txt && "
+  %pt-git " commit -qam m && { " %pt-git " merge s; rm k.txt; mkdir k.txt; printf z > k.txt/z; }"))
+(write (list %pt-whole
+             (%pt-dry "add" "-n" "-u") (%pt-dry "add" "-u") (%pt-dry "add" "-A") (%pt-dry "add" "k.txt")
+             (first (rest (%pt-twin %pt-dr "add" "-n" "-u")))))
+```
+---
+    ((#t #t #t #t #t #t ((128 . "fatal: options '-A' and '-u' cannot be used together\n") #t #t) (128 . "error: pathspec 'a.log' did not match any file(s) known to git\n")) #t #t #t #t (0 . "add 'f.txt'\nremove 'k.txt'\n"))
+
 ### a directory ignored takes a tracked directory's untracked files with it
 
 ```git

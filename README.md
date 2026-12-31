@@ -111,9 +111,10 @@ The detail of each command:
   unless `core.fileMode` is false; git's hints left out when
   `advice.statusHints` is false; a path turned from a link to a file or
   back a typechange (`T`); a detached HEAD named as `branch` names it
-- `add [-n] [-A] [-f] <pathspec>...`: the blobs written, the index written
+- `add [-n] [-A | -u] [-f] <pathspec>...`: the blobs written, the index written
   (version 2); `-n` (`--dry-run`) prints what would be added or removed
-  and stages nothing; an ignored path is refused and the rest still taken
+  and stages nothing; `-u` takes tracked files only, their changes and
+  removals; an ignored path is refused and the rest still taken
 - `commit -m <message> [-a] [-q] [--amend] [--no-edit]`: the trees from the index
   (with `-a`, the index first takes each tracked file as the working tree
   has it -- changed, removed, its mode, a conflict resolved -- and is put
