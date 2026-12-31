@@ -177,7 +177,8 @@ not compared with the oracle, whose version varies by runner.
              (%pt-dry "add" "-u" "k.txt" "sub/deep")
              (%pt-dry "add" "-u" "new.txt" "f.txt" "sub/p")
              (%pt-dry "add" "-u" "new.txt" "nope")
-             (%pt-dry "add" "-u" "-A")
+             ; the runners' git words this one differently: ours is checked as text
+             (rest (%pt-twin %pt-dr "add" "-u" "-A"))
              (first (rest (%pt-twin %pt-dr "add" "-u" "a.log")))))
 ; one file in conflict, another whose place a directory has taken
 (def %pt-dr (Str8 append %pt-base
@@ -188,7 +189,7 @@ not compared with the oracle, whose version varies by runner.
              (first (rest (%pt-twin %pt-dr "add" "-n" "-u")))))
 ```
 ---
-    ((#t #t #t #t #t #t #t (128 . "error: pathspec 'a.log' did not match any file(s) known to git\n")) #t #t #t #t (0 . "add 'f.txt'\nremove 'k.txt'\n"))
+    ((#t #t #t #t #t #t ((128 . "fatal: options '-A' and '-u' cannot be used together\n") #t #t) (128 . "error: pathspec 'a.log' did not match any file(s) known to git\n")) #t #t #t #t (0 . "add 'f.txt'\nremove 'k.txt'\n"))
 
 ### a directory ignored takes a tracked directory's untracked files with it
 
