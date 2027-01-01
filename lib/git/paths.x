@@ -33,7 +33,7 @@
 (import git/quote git-quote-path git-unquote-path)
 (import git/index git-tree-files)
 (import git/refs git-tree-of)
-(import git/stage git-index-write! git-read-entries)
+(import git/stage git-index-write! git-read-entries git-submodule-in)
 (import git/config git-config-value)
 (import git/ignore git-ignorer git-ignore-matcher git-ignore-rule-negated? git-ignore-rule-source git-ignore-rule-line
   git-ignore-rule-text)
@@ -370,11 +370,12 @@
 ; when it holds something to go at all.  A file goes when it is
 ; untracked and wanted? (whether it is ignored) says so; a directory with
 ; nothing tracked in it is looked into only with dirs?; one that is a
-; repository of its own (it holds .git) only with nested?.  in-scope? and
+; repository of its own (it holds .git) only with nested?, and a tracked
+; submodule, which sub? knows, never.  in-scope? and
 ; above? say whether a path is under a pathspec, or a directory a
 ; pathspec is under.
 (def %clean-list
-  (fn (_ wd tracked ignored? wanted? dirs? only-ignored? nested? in-scope? above?)
+  (fn (_ wd tracked sub? ignored? wanted? dirs? only-ignored? nested? in-scope? above?)
     (def tracked? (fn (_ path) (List any? (fn (_ t) (str=? t path)) tracked)))
     (def tracked-under? (fn (_ path) (List any? (fn (_ t) (Str8 starts? (Str8 append path "/") t)) tracked)))
     ; (ITEMS . WHOLE?), WHOLE? when all of the directory goes
@@ -391,6 +392,7 @@
                     (if (and (not (tracked? path)) (in-scope? path) (wanted? (ignored? path #f)))
                       (pair (List append (first acc) (list path)) (rest acc))
                       (partly ())))
+                  ((sub? path) (partly ()))
                   ((tracked-under? path) (partly (first (self full (Str8 append path "/")))))
                   ((not dirs?) (partly ()))
                   ((File exists? (Str8 append full "/.git"))
@@ -425,8 +427,9 @@
         (git-fatal "clean.requireForce is true and -f not given: refusing to clean"))
       (#t
         (let ((ignored? (git-ignorer wd gitdir (Opts values o "-e")))
+              (entries (git-read-entries gitdir))
               (wanted? (%wanted (on? "-x") (on? "-X"))))
-          (let ((gone (%clean-list wd (List map (fn (_ e) (first e)) (git-read-entries gitdir))
+          (let ((gone (%clean-list wd (List map (fn (_ e) (first e)) entries) (git-submodule-in entries)
                         ignored? wanted? (on? "-d") (on? "-X") (> forced 1) in-scope? above?)))
             (do (unless (on? "-n")
                   (List for-each

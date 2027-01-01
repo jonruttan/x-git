@@ -180,9 +180,10 @@
 ; a path and whether it is a directory, from git/ignore.  mode is what
 ; --ignored asks for: (lit no), the ignored left out; (lit traditional),
 ; as above; (lit matching), a directory ignored only because all it
-; holds is ignored given as the paths inside it.
+; holds is ignored given as the paths inside it.  sub? says whether a path is
+; a tracked submodule, whose files are its own and not looked at.
 (def %walk
-  (fn (_ wd tracked ignored? mode)
+  (fn (_ wd tracked sub? ignored? mode)
     (def tracked-under?
       (fn (_ dir) (List any? (fn (_ t) (Str8 starts? (Str8 append dir "/") t)) tracked)))
     (def tracked? (fn (_ path) (List any? (fn (_ t) (str=? t path)) tracked)))
@@ -197,6 +198,7 @@
                  ((str=? name ".git") acc)
                  ((git-work-dir? full)
                    (match
+                     ((sub? path) acc)
                      ((tracked-under? path) (both acc (self full (Str8 append path "/"))))
                      ((ignored? path #t)
                        (if (and show? (%has-file? full)) (both acc (pair () (list (Str8 append path "/")))) acc))
@@ -214,7 +216,14 @@
        wd ""))
     (pair (%sorted (first r)) (%sorted (rest r)))))
 
-(def %untracked (fn (_ wd tracked ignored?) (first (%walk wd tracked ignored? (lit no)))))
+(def %untracked (fn (_ wd tracked sub? ignored?) (first (%walk wd tracked sub? ignored? (lit no)))))
+
+; Whether a path is a submodule among index entries (PATH MODE ...), their
+; modes as the index spells them.
+(def %submodule-in
+  (fn (_ entries)
+    (def subs (List map (fn (_ e) (first e)) (List filter (fn (_ e) (str=? (first (rest e)) "160000")) entries)))
+    (fn (_ path) (List any? (fn (_ s) (str=? s path)) subs))))
 
 ; --- status ---
 
@@ -312,7 +321,8 @@
   (fn (_ wd gitdir . ignored-mode)
     (def mode (if (null? ignored-mode) (lit no) (first ignored-mode)))
     (def tracked (git-tracked-changes wd gitdir))
-    (def others (%walk wd (List map (fn (_ e) (first e)) (List ref 3 tracked)) (git-ignorer wd gitdir) mode))
+    (def all (List ref 3 tracked))
+    (def others (%walk wd (List map (fn (_ e) (first e)) all) (%submodule-in all) (git-ignorer wd gitdir) mode))
     (list (first tracked) (first (rest tracked)) (first others) (List ref 2 tracked) (rest others))))
 
 (def %branch-line
@@ -554,11 +564,11 @@
 ; The untracked paths under wd, given the tracked ones, as status lists
 ; them: .gitignore honoured.
 (def git-untracked
-  (fn (_ wd gitdir tracked) (%untracked wd tracked (git-ignorer wd gitdir))))
+  (fn (_ wd gitdir tracked) (%untracked wd tracked (%submodule-in (git-index-read gitdir)) (git-ignorer wd gitdir))))
 
 ; The same, with the caller's own ignored?: add -f takes everything.
 (def git-untracked-with
-  (fn (_ wd tracked ignored?) (%untracked wd tracked ignored?)))
+  (fn (_ wd tracked sub? ignored?) (%untracked wd tracked sub? ignored?)))
 
 (provide git/index git-index-read git-tracked-changes git-status-lists git-status git-ls-files git-tree-files git-untracked
   git-untracked-with git-long-status git-modes-kept? git-work-mode)

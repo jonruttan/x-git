@@ -143,17 +143,23 @@
                       (first (rest (rest (rest e))))))
       (git-index-read gitdir))))
 
+; Whether a path is a submodule among index entries (PATH MODE-NUMBER ...).
+(def git-submodule-in
+  (fn (_ entries)
+    (def subs (List map (fn (_ e) (first e)) (List filter (fn (_ e) (= (first (rest e)) 57344)) entries)))
+    (fn (_ path) (List any? (fn (_ s) (str=? s path)) subs))))
+
 ; Every file under a directory, by path from prefix; .git skipped, and
-; what ignored? says to.
+; what ignored? says to, and a submodule, which sub? knows.
 (def %files-under
-  (fn (self dir prefix ignored?)
+  (fn (self dir prefix sub? ignored?)
     (List flat-map
       (fn (_ name)
         (let ((full (Str8 append dir "/" name)) (path (Str8 append prefix name)))
           (match
             ((str=? name ".git") ())
             ((git-work-dir? full)
-              (if (ignored? path #t) () (self full (Str8 append path "/") ignored?)))
+              (if (or (sub? path) (ignored? path #t)) () (self full (Str8 append path "/") sub? ignored?)))
             ((ignored? path #f) ())
             (#t (list path)))))
       (File list-dir dir))))
@@ -243,8 +249,7 @@
 ; A pathspec that is nowhere is refused, then those that are there but
 ; name nothing tracked, each on its line as it was given.
 (def %add-update
-  (fn (_ wd gitdir words dry?)
-    (def index (%read-entries gitdir))
+  (fn (_ wd gitdir index words dry?)
     (def takes?
       (fn (_ word path)
         (let ((s (git-strip-slash word)))
@@ -273,6 +278,15 @@
               (List append (List filter (fn (_ e) (not (taken? e))) index) (first (%entries-all wd gitdir taken))))
             (list (lit out) "" 0))))))
 
+; The first of the words that names a path inside a submodule of the index,
+; as (WORD . SUBMODULE); () when none does.
+(def %inside-submodule
+  (fn (_ index words)
+    (def subs (List filter (fn (_ e) (= (first (rest e)) 57344)) index))
+    (def over (fn (_ w) (List find (fn (_ e) (Str8 starts? (Str8 append (first e) "/") (git-strip-slash w))) subs)))
+    (def word (List find (fn (_ w) (not (null? (over w)))) words))
+    (if (null? word) () (pair word (first (over word))))))
+
 (def git-add
   (fn (_ wd gitdir ops)
     (def o (git-opts-parse git-add-options ops))
@@ -287,6 +301,8 @@
             (do (def full (Str8 append wd "/" s))
                 (if (git-work-exists? full) (ignored? s (git-work-dir? full)) #f))))
         specs))
+    (def index (if (null? gitdir) () (%read-entries gitdir)))
+    (def inside (%inside-submodule index (Opts operands o)))
     ; the specs left when those refused are set aside
     (def given (List filter (fn (_ s) (not (List any? (fn (_ r) (str=? r s)) refused))) specs))
     (match
@@ -294,12 +310,14 @@
       ((not (null? (Opts unknown o))) (git-unknown-option (Opts unknown o) (Opts usage git-add-options)))
       ((null? gitdir) (git-no-repo))
       ((and (Opts on? o "-A") (Opts on? o "-u")) (git-fatal "options '-A' and '-u' cannot be used together"))
-      ((Opts on? o "-u") (%add-update wd gitdir (Opts operands o) (Opts on? o "-n")))
+      ((not (null? inside))
+        (git-fatal (Str8 append "Pathspec '" (first inside) "' is in submodule '" (rest inside) "'")))
+      ((Opts on? o "-u") (%add-update wd gitdir index (Opts operands o) (Opts on? o "-n")))
       ((and (null? specs) (not (Opts on? o "-A")))
         (list (lit err) "Nothing specified, nothing added.\nhint: Maybe you wanted to say 'git add .'?\nhint: Disable this message with \"git config set advice.addEmptyPathspec false\"\n" 0))
       ((and (not (null? refused)) (null? given)) (%ignored-refusal refused))
       (#t
-        (let ((index (%read-entries gitdir)))
+        (let ((sub? (git-submodule-in index)))
           (let ((tracked (List map (fn (_ e) (first e)) index)))
             ; the paths each spec names: a file, every file under a directory,
             ; or a tracked path now gone (its removal is what is staged);
@@ -315,15 +333,16 @@
                 (let ((all? (or (and (Opts on? o "-A") (null? specs)) (List any? (fn (_ s) (str=? s ".")) given))))
                   (let ((named
                           (if all?
-                            (List append tracked (git-untracked-with wd tracked ignored?))
+                            (List append tracked (git-untracked-with wd tracked sub? ignored?))
                             (List flat-map
                               (fn (_ s)
                                 (let ((full (Str8 append wd "/" s)))
                                   (match
                                     ((not (git-work-exists? full))
                                       (List filter (fn (_ t) (or (str=? t s) (Str8 starts? (Str8 append s "/") t))) tracked))
+                                    ((sub? s) (list s))
                                     ((git-work-dir? full)
-                                      (List append (%files-under full (Str8 append s "/") ignored?)
+                                      (List append (%files-under full (Str8 append s "/") sub? ignored?)
                                         ; s itself when the directory has taken a tracked file's place
                                         (List filter (fn (_ t) (or (str=? t s) (Str8 starts? (Str8 append s "/") t))) tracked)))
                                     (#t (list s)))))
@@ -333,7 +352,7 @@
                     (let ((paths (List flat-map
                                    (fn (_ p)
                                      (if (Str8 ends? "/" p)
-                                       (%files-under (Str8 append wd "/" (git-strip-slash p)) p ignored?)
+                                       (%files-under (Str8 append wd "/" (git-strip-slash p)) p sub? ignored?)
                                        (list p)))
                                    ((fn (self ps acc) (if (null? ps) (List reverse acc)
                                                         (self (rest ps) (if (List any? (fn (_ a) (str=? a (first ps))) acc) acc (pair (first ps) acc)))))
@@ -637,5 +656,5 @@
 (def git-write-tree! (fn (_ gitdir entries) (%write-tree! gitdir entries "")))
 
 (provide git/stage git-add git-add-options git-commit git-commit-options git-index-write!
-  git-read-entries git-commit-write! git-commit-write-by! git-commit-report-idents git-picking
+  git-read-entries git-submodule-in git-commit-write! git-commit-write-by! git-commit-report-idents git-picking
   git-write-tree! git-merge-state-clear! git-message-strip)

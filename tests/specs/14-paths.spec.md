@@ -200,3 +200,25 @@ not compared with the oracle, whose version varies by runner.
 ```
 ---
     (#t (0 . "?? .gitignore\n?? keep.log\n?? o.o\n"))
+
+## a submodule's own files
+
+### add takes none of them, whole, by directory or by name; clean leaves them, its .git there or not
+
+```git
+(def %pt-sub (fn (_ dir) (Str8 append "git init -q -b main " dir " && (cd " dir " && printf i > in && git add in && " %pt-git " commit -qm in) && ")))
+(def %pt-dr (Str8 append "mkdir d && " (%pt-sub "m") (%pt-sub "d/s") %pt-base " && printf u > m/new && printf u > d/s/new && printf w > d/w"))
+(def %pt-in (list (%pt-dry "add" "-A")
+                  (%pt-dry "add" "-n" "-A")
+                  (%pt-dry "add" "d")
+                  (%pt-dry "add" "m/")
+                  (%pt-dry "add" "f.txt" "m/new" "nope")
+                  (%pt-dry "add" "-u" "d/s/in")
+                  (%pt-dry "clean" "-d" "-f" "-f")
+                  (first (rest (%pt-twin %pt-dr "add" "m/new")))))
+(def %pt-bare (Str8 append %pt-dr " && rm -rf m/.git"))
+(def %pt-c (%pt-make %pt-bare))
+(write (list %pt-in (git-text-in %pt-c "clean" "-d" "-f") (File exists? (Str8 append %pt-c "/m/new")) (File exists? (Str8 append %pt-c "/d/w"))))
+```
+---
+    ((#t #t #t #t #t #t #t (128 . "fatal: Pathspec 'm/new' is in submodule 'm'\n")) (0 . "Removing d/w\n") #t #f)
